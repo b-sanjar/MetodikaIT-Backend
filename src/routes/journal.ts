@@ -36,7 +36,7 @@ journalRouter.get('/columns', requireAuth, async (req: Request, res: Response, n
       return
     }
 
-    const columns = await JournalColumnModel.find({ classId: String(classId) }).sort({ date: 1 }).lean()
+    const columns = await JournalColumnModel.find({ classId: String(classId) }).sort({ date: 1, createdAt: 1, id: 1 }).lean()
     res.json(columns)
   } catch (err) {
     next(err)
@@ -70,9 +70,14 @@ journalRouter.post('/columns', requireAuth, requireRoles('admin', 'teacher'), as
       return
     }
 
-    const existing = await JournalColumnModel.findOne({ classId: klass.id, date: String(date) })
-    if (existing) {
-      res.status(409).json({ detail: 'Bu sana uchun dars allaqachon ochilgan' })
+    // Only block if the exact same lesson has already been added to this class on this date
+    const existingSameLesson = await JournalColumnModel.findOne({
+      classId: klass.id,
+      date: String(date),
+      lessonId: String(lessonId),
+    })
+    if (existingSameLesson) {
+      res.status(409).json({ detail: 'Ushbu mavzu bo‘yicha dars bu sanaga allaqachon ochilgan' })
       return
     }
 
@@ -82,7 +87,8 @@ journalRouter.post('/columns', requireAuth, requireRoles('admin', 'teacher'), as
     const resolvedQuarter = quarter ? Number(quarter) : (lesson?.quarter || 1)
     const resolvedLessonType = lesson?.lessonType || 'standard'
 
-    const id = `jc-${klass.id}-${date}`
+    const randomSuffix = Math.random().toString(36).substring(2, 7)
+    const id = `jc-${klass.id}-${date}-${randomSuffix}`
     const column = await JournalColumnModel.create({
       id,
       classId: klass.id,
@@ -105,17 +111,20 @@ journalRouter.post('/columns', requireAuth, requireRoles('admin', 'teacher'), as
         undefined,
         undefined,
         subjectId,
-        klass.id
+        klass.id,
+        column.id
       )
 
-      const entryId = `j-${st.id}-${date}`
+      const entryId = `j-${st.id}-${column.id}`
       const entry = await JournalEntryModel.findOneAndUpdate(
-        { classId: klass.id, studentId: st.id, date: String(date) },
+        { classId: klass.id, studentId: st.id, columnId: column.id },
         {
           id: entryId,
           classId: klass.id,
           studentId: st.id,
           date: String(date),
+          columnId: column.id,
+          lessonId: String(lessonId),
           grade: null,
           attendance: 'keldi',
           needsWork: false,
@@ -157,11 +166,33 @@ journalRouter.delete('/columns/:id', requireAuth, requireRoles('admin', 'teacher
     }
 
     // Delete associated entries and points events
-    await Promise.all([
-      JournalEntryModel.deleteMany({ classId: column.classId, date: column.date }),
-      PointsEventModel.deleteMany({ classId: column.classId, date: column.date }),
-      JournalColumnModel.deleteOne({ id: column.id }),
-    ])
+    const otherColumnsOnDate = await JournalColumnModel.countDocuments({
+      classId: column.classId,
+      date: column.date,
+      id: { $ne: column.id },
+    })
+
+    if (otherColumnsOnDate === 0) {
+      await Promise.all([
+        JournalEntryModel.deleteMany({
+          $or: [{ columnId: column.id }, { classId: column.classId, date: column.date }],
+        }),
+        PointsEventModel.deleteMany({
+          $or: [
+            { id: `pe-${column.id}` },
+            { id: { $regex: `-${column.id}$` } },
+            { classId: column.classId, date: column.date },
+          ],
+        }),
+        JournalColumnModel.deleteOne({ id: column.id }),
+      ])
+    } else {
+      await Promise.all([
+        JournalEntryModel.deleteMany({ columnId: column.id }),
+        PointsEventModel.deleteMany({ id: { $regex: `-${column.id}$` } }),
+        JournalColumnModel.deleteOne({ id: column.id }),
+      ])
+    }
 
     res.json({ message: 'Dars muvaffaqiyatli bekor qilindi', id: column.id })
   } catch (err) {
@@ -219,23 +250,39 @@ journalRouter.patch('/columns/:id', requireAuth, requireRoles('admin', 'teacher'
 // PUT /api/journal/cell (admin, class teacher, tutor, or assigned subject teacher) — upsert
 journalRouter.put('/cell', requireAuth, requireRoles('admin', 'teacher'), async (req: AuthRequest, res: Response, next: NextFunction) => {
   try {
-    const { classId, studentId, date, grade, attendance, needsWork, note } = (req as any).body || {}
+    const { classId, studentId, date, columnId, lessonId, grade, attendance, needsWork, note } = (req as any).body || {}
 
-    if (!classId || !studentId || !date) {
-      res.status(400).json({ detail: 'Sinf, o‘quvchi va sana ko‘rsatilishi shart' })
+    if (!classId || !studentId || (!date && !columnId)) {
+      res.status(400).json({ detail: 'Sinf, o‘quvchi va dars/sana ko‘rsatilishi shart' })
       return
     }
 
-    // Parallelize lookups for class, student, existing entry, and column
-    const [klass, student, existing, column] = await Promise.all([
+    // Parallelize lookups for class, student, column, and existing entry
+    let column: any = null
+    if (columnId) {
+      column = await JournalColumnModel.findOne({ id: String(columnId) }).lean()
+    }
+    if (!column && date) {
+      column = await JournalColumnModel.findOne({ classId: String(classId), date: String(date) }).lean()
+    }
+
+    const resolvedDate = column?.date || String(date)
+    const resolvedColumnId = column?.id || (columnId ? String(columnId) : undefined)
+
+    const [klass, student, existing] = await Promise.all([
       ClassGroupModel.findOne({ id: String(classId) }),
       StudentModel.findOne({ id: String(studentId) }),
-      JournalEntryModel.findOne({
-        classId: String(classId),
-        studentId: String(studentId),
-        date: String(date),
-      }),
-      JournalColumnModel.findOne({ classId: String(classId), date: String(date) }).lean(),
+      resolvedColumnId
+        ? JournalEntryModel.findOne({
+            classId: String(classId),
+            studentId: String(studentId),
+            columnId: resolvedColumnId,
+          })
+        : JournalEntryModel.findOne({
+            classId: String(classId),
+            studentId: String(studentId),
+            date: resolvedDate,
+          }),
     ])
 
     if (!klass) {
@@ -274,33 +321,41 @@ journalRouter.put('/cell', requireAuth, requireRoles('admin', 'teacher'), async 
     const targetNeedsWork = needsWork !== undefined ? Boolean(needsWork) : (existing?.needsWork ?? false)
     const targetNote = note !== undefined ? String(note).trim() : (existing?.note ?? '')
 
-    // Resolve subjectId from the lesson conducted on this date
+    // Resolve subjectId from the lesson conducted on this date/column
     let subjectId: string | null = null
-    if (column) {
-      const lesson = await LessonModel.findOne({ id: column.lessonId }).select('subjectId').lean()
+    const targetLessonId = column?.lessonId || lessonId
+    if (targetLessonId) {
+      const lesson = await LessonModel.findOne({ id: String(targetLessonId) }).select('subjectId').lean()
       subjectId = lesson?.subjectId || null
     }
 
-    // Recalculate points delta, update student, check auto-badges, log points event with subjectId
+    // Recalculate points delta, update student, check auto-badges, log points event with subjectId & columnId
     await updateJournalCellPoints(
       student,
-      String(date),
+      resolvedDate,
       targetGrade,
       targetAttendance,
       existing?.grade,
       existing?.attendance,
       subjectId,
-      klass.id
+      klass.id,
+      resolvedColumnId
     )
 
-    const entryId = existing?.id || `j-${student.id}-${date}`
+    const entryId = existing?.id || (resolvedColumnId ? `j-${student.id}-${resolvedColumnId}` : `j-${student.id}-${resolvedDate}`)
+    const queryFilter: any = resolvedColumnId
+      ? { classId: klass.id, studentId: student.id, columnId: resolvedColumnId }
+      : { classId: klass.id, studentId: student.id, date: resolvedDate }
+
     const entry = await JournalEntryModel.findOneAndUpdate(
-      { classId: klass.id, studentId: student.id, date: String(date) },
+      queryFilter,
       {
         id: entryId,
         classId: klass.id,
         studentId: student.id,
-        date: String(date),
+        date: resolvedDate,
+        columnId: resolvedColumnId,
+        lessonId: targetLessonId ? String(targetLessonId) : undefined,
         grade: targetGrade,
         attendance: targetAttendance,
         needsWork: targetNeedsWork,

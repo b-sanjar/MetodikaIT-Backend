@@ -41,6 +41,7 @@ export async function connectDB(): Promise<void> {
     // Attempt 1: Standard OS DNS resolver
     await mongoose.connect(uri, connectOptions)
     console.log(`[MongoDB] Muvaffaqiyatli ulandi: ${maskURI(uri)}`)
+    await dropLegacyDateUniqueIndexes()
   } catch (err: any) {
     // If Atlas SRV resolution failed on custom networks, try public DNS fallback
     if (isAtlas && (err.message?.includes('ENOTFOUND') || err.message?.includes('ESERVFAIL'))) {
@@ -49,6 +50,7 @@ export async function connectDB(): Promise<void> {
         dns.setServers(['8.8.8.8', '1.1.1.1'])
         await mongoose.connect(uri, connectOptions)
         console.log(`[MongoDB] Muvaffaqiyatli ulandi (zaxira DNS): ${maskURI(uri)}`)
+        await dropLegacyDateUniqueIndexes()
         return
       } catch (fallbackErr: any) {
         console.error(`[MongoDB] Zaxira DNS orqali ham ulanib bo‘lmadi:`, fallbackErr.message)
@@ -56,5 +58,32 @@ export async function connectDB(): Promise<void> {
     }
     console.error(`[MongoDB] Ulanishda xatolik (${maskURI(uri)}):`, err.message)
     throw err
+  }
+}
+
+async function dropLegacyDateUniqueIndexes(): Promise<void> {
+  try {
+    const db = mongoose.connection.db
+    if (!db) return
+
+    // Safely drop old unique index on journalcolumns (classId_1_date_1)
+    const jcCollection = db.collection('journalcolumns')
+    const jcIndexes = await jcCollection.indexes().catch(() => [])
+    const oldJcIndex = jcIndexes.find((idx: any) => idx.name === 'classId_1_date_1' && idx.unique)
+    if (oldJcIndex) {
+      await jcCollection.dropIndex('classId_1_date_1').catch(() => {})
+      console.log('[MongoDB] journalcolumns: classId_1_date_1 unique indeksi bekor qilindi (bitta kunda bir nechta darsga ruxsat)')
+    }
+
+    // Safely drop old unique index on journalentries (classId_1_studentId_1_date_1)
+    const jeCollection = db.collection('journalentries')
+    const jeIndexes = await jeCollection.indexes().catch(() => [])
+    const oldJeIndex = jeIndexes.find((idx: any) => idx.name === 'classId_1_studentId_1_date_1' && idx.unique)
+    if (oldJeIndex) {
+      await jeCollection.dropIndex('classId_1_studentId_1_date_1').catch(() => {})
+      console.log('[MongoDB] journalentries: classId_1_studentId_1_date_1 unique indeksi bekor qilindi')
+    }
+  } catch {
+    // Ignore collection/index lookup errors
   }
 }

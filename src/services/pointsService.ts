@@ -73,7 +73,8 @@ export async function updateJournalCellPoints(
   prevGrade: number | null | undefined,
   prevAttendance: Attendance | undefined,
   subjectId?: string | null,
-  classId?: string | null
+  classId?: string | null,
+  columnId?: string | null
 ): Promise<{ delta: number; awardedBadge: string | null }> {
   const oldPts = prevAttendance !== undefined ? cellPoints(prevGrade, prevAttendance) : 0
   const newPts = cellPoints(newGrade, newAttendance)
@@ -84,8 +85,10 @@ export async function updateJournalCellPoints(
   // Check automatic badges
   const awardedBadge = await checkAutoBadges(student, newGrade)
 
-  // Upsert PointsEvent for this journal cell
-  const eventId = subjectId ? `pe-${student.id}-${date}-${subjectId}` : `pe-${student.id}-${date}`
+  // Upsert PointsEvent for this journal cell (unique per column if provided)
+  const eventId = columnId
+    ? `pe-${student.id}-${columnId}`
+    : (subjectId ? `pe-${student.id}-${date}-${subjectId}` : `pe-${student.id}-${date}`)
   if (newPts !== 0) {
     await PointsEventModel.findOneAndUpdate(
       { id: eventId },

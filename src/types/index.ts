@@ -158,6 +158,8 @@ export interface JournalEntryDTO {
   studentId: string
   classId: string
   date: string
+  columnId?: string
+  lessonId?: string
   grade: number | null
   attendance: Attendance
   needsWork?: boolean

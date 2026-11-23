@@ -6,6 +6,8 @@ export interface IJournalEntry extends Document {
   studentId: string
   classId: string
   date: string
+  columnId?: string
+  lessonId?: string
   grade: number | null
   attendance: Attendance
   needsWork?: boolean
@@ -18,6 +20,8 @@ const JournalEntrySchema = new Schema<IJournalEntry>(
     studentId: { type: String, required: true, index: true },
     classId: { type: String, required: true, index: true },
     date: { type: String, required: true },
+    columnId: { type: String, index: true },
+    lessonId: { type: String },
     grade: { type: Number, default: null },
     attendance: { type: String, enum: ['keldi', 'kelmadi', 'kechikdi', 'sababli', 'sababsiz'], required: true, default: 'keldi' },
     needsWork: { type: Boolean, default: false },
@@ -35,7 +39,8 @@ const JournalEntrySchema = new Schema<IJournalEntry>(
   }
 )
 
-JournalEntrySchema.index({ classId: 1, studentId: 1, date: 1 }, { unique: true })
+JournalEntrySchema.index({ classId: 1, studentId: 1, columnId: 1 }, { unique: true, sparse: true })
+JournalEntrySchema.index({ classId: 1, studentId: 1, date: 1 })
 JournalEntrySchema.index({ classId: 1, date: 1 })
 JournalEntrySchema.index({ studentId: 1, date: 1 })
 
