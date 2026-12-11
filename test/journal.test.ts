@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict'
 import { after, before, describe, test } from 'node:test'
 import { startTestApp, type TestContext } from './helpers.js'
+import { currentSchoolYear, schoolYearOf } from '../src/utils/schoolYear.js'
 
 let ctx: TestContext
 before(async () => {
@@ -133,20 +134,20 @@ describe('quarter grade', () => {
   test('a teacher can set and clear their own quarter grade', async () => {
     const [student] = await studentsOf('c-5a')
     const put = (grade: unknown, token = ctx.tokens.teacher) =>
-      ctx.api.put('/api/journal/quarter-grade', { studentId: student.id, subjectId: 'sub-it', quarter: 3, grade }, token)
+      ctx.api.put('/api/journal/quarter-grade', { studentId: student.id, subjectId: 'sub-it', quarter: 3, schoolYear: 2026, grade }, token)
 
     assert.equal((await put(6)).status, 400)
     assert.equal((await put(5, ctx.tokens.other)).status, 403)
     assert.equal((await put(5)).body.grade, 5)
     assert.equal((await put(4)).body.grade, 4)
 
-    const board = (await ctx.api.get('/api/journal/board?classId=c-5a&quarter=3', ctx.tokens.teacher)).body
+    const board = (await ctx.api.get('/api/journal/board?classId=c-5a&quarter=3&year=2026', ctx.tokens.teacher)).body
     assert.deepEqual(
       board.quarterGrades.filter((g: any) => g.studentId === student.id).map((g: any) => g.grade),
       [4]
     )
     assert.equal((await put(null)).status, 200)
-    const after = (await ctx.api.get('/api/journal/board?classId=c-5a&quarter=3', ctx.tokens.teacher)).body
+    const after = (await ctx.api.get('/api/journal/board?classId=c-5a&quarter=3&year=2026', ctx.tokens.teacher)).body
     assert.equal(after.quarterGrades.length, 0)
   })
 })
@@ -154,12 +155,40 @@ describe('quarter grade', () => {
 describe('journal board', () => {
   test('returns only the requested quarter, with lesson titles and subjects', async () => {
     await openLesson({ date: '2027-01-15', lessonId: 'l-5-3-1', quarter: 3, lessonType: 'control' })
-    const board = (await ctx.api.get('/api/journal/board?classId=c-5a&quarter=3', ctx.tokens.teacher)).body
+    const board = (await ctx.api.get('/api/journal/board?classId=c-5a&quarter=3&year=2026', ctx.tokens.teacher)).body
     assert.ok(board.columns.length >= 1)
     assert.ok(board.columns.every((c: any) => c.quarter === 3 && c.subjectId === 'sub-it' && c.lessonTitle))
     assert.equal(board.students.length, (await studentsOf('c-5a')).length)
     assert.ok(board.entries.every((e: any) => board.columns.some((c: any) => c.id === e.columnId)))
     assert.ok(board.lessons.length > 0 && !('theory' in board.lessons[0]))
+  })
+
+  test('a school year runs from September to August', () => {
+    assert.equal(schoolYearOf('2026-09-01'), 2026)
+    assert.equal(schoolYearOf('2027-05-25'), 2026)
+    assert.equal(schoolYearOf('2026-08-31'), 2025)
+  })
+
+  test('keeps school years apart', async () => {
+    const lastYear = (await openLesson({ date: '2025-11-12', lessonId: 'l-5-2-1', quarter: 2 })).body
+    const [student] = await studentsOf('c-5a')
+    await setCell(lastYear.id, student.id, { grade: 2 })
+    const set = (body: object) =>
+      ctx.api.put('/api/journal/quarter-grade', { studentId: student.id, subjectId: 'sub-it', quarter: 2, ...body }, ctx.tokens.teacher)
+    assert.equal((await set({ grade: 3, schoolYear: 2025 })).status, 200)
+    assert.equal((await set({ grade: 5, schoolYear: 2026 })).status, 200)
+
+    const board = (y: string) => ctx.api.get(`/api/journal/board?classId=c-5a&quarter=2${y}`, ctx.tokens.teacher)
+    assert.equal((await board('')).body.schoolYear, currentSchoolYear())
+    const current = (await board('&year=2026')).body
+    assert.ok(!current.columns.some((c: any) => c.id === lastYear.id))
+    assert.equal(current.quarterGrades.find((g: any) => g.studentId === student.id).grade, 5)
+
+    assert.ok(current.schoolYears.includes(2025) && current.schoolYears.includes(2026))
+    const old = (await board('&year=2025')).body
+    assert.deepEqual(old.columns.map((c: any) => c.id), [lastYear.id])
+    assert.equal(old.quarterGrades.find((g: any) => g.studentId === student.id).grade, 3)
+    assert.equal((await board('&year=abc')).status, 400)
   })
 
   test('is closed to a teacher of another class', async () => {
@@ -182,14 +211,14 @@ describe('moving a student to another class', () => {
     assert.equal(moved.body.classId, 'c-5a')
     assert.equal(moved.body.points, points)
 
-    const board = (await ctx.api.get('/api/journal/board?classId=c-5a&quarter=3', ctx.tokens.teacher)).body
+    const board = (await ctx.api.get('/api/journal/board?classId=c-5a&quarter=3&year=2026', ctx.tokens.teacher)).body
     assert.ok(board.students.some((s: any) => s.id === student.id))
     assert.ok(board.otherColumns.some((c: any) => c.id === colB.id))
     assert.equal(board.entries.find((e: any) => e.columnId === colB.id && e.studentId === student.id).grade, 5)
     assert.ok(!board.entries.some((e: any) => e.columnId === colB.id && e.studentId !== student.id))
     assert.ok(board.columns.some((c: any) => c.id === col.id))
 
-    const oldBoard = (await ctx.api.get('/api/journal/board?classId=c-5b&quarter=3', ctx.tokens.teacher)).body
+    const oldBoard = (await ctx.api.get('/api/journal/board?classId=c-5b&quarter=3&year=2026', ctx.tokens.teacher)).body
     assert.ok(!oldBoard.students.some((s: any) => s.id === student.id))
     // The old lesson can no longer be graded for them, but classmates of the new class still can.
     assert.equal((await setCell(colB.id, student.id, { grade: 4 })).status, 400)

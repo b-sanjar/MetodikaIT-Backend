@@ -17,6 +17,7 @@ import {
   STREAK_LENGTH,
 } from '../services/pointsService.js'
 import type { Attendance } from '../types/index.js'
+import { currentSchoolYear, schoolYearOf, schoolYearRange } from '../utils/schoolYear.js'
 
 export const journalRouter = Router()
 
@@ -46,6 +47,13 @@ function parseQuarter(value: unknown): number {
   const quarter = Number(value)
   if (!Number.isInteger(quarter) || quarter < 1 || quarter > 4) throw new HttpError(400, 'Chorak 1 dan 4 gacha bo‘lishi kerak')
   return quarter
+}
+
+function parseSchoolYear(value: unknown): number {
+  if (value === undefined || value === '') return currentSchoolYear()
+  const year = Number(value)
+  if (!Number.isInteger(year) || year < 2000 || year > 2100) throw new HttpError(400, 'O‘quv yili noto‘g‘ri')
+  return year
 }
 
 function parseLessonType(value: unknown): (typeof LESSON_TYPES)[number] {
@@ -82,13 +90,16 @@ function quarterFromDate(date: string): number {
   return 4
 }
 
-// GET /api/journal/board?classId=X&quarter=N — everything the journal page shows for one class and quarter.
+// GET /api/journal/board?classId=X&quarter=N&year=Y — everything the journal page shows for one class and quarter
+// of a school year (default: the current one).
 // Grades a transferred student got in their previous classes come along in `otherColumns`.
 journalRouter.get('/board', requireAuth, async (req: AuthRequest, res: Response, next: NextFunction) => {
   try {
     const classId = String(req.query.classId || '')
     if (!classId) throw new HttpError(400, 'Sinf (classId) ko‘rsatilishi shart')
     const quarter = parseQuarter(req.query.quarter)
+    const schoolYear = parseSchoolYear(req.query.year)
+    const { from, to } = schoolYearRange(schoolYear)
 
     const klass = await ClassGroupModel.findOne({ id: classId }).lean()
     if (!klass) throw new HttpError(404, 'Sinf topilmadi')
@@ -106,6 +117,7 @@ journalRouter.get('/board', requireAuth, async (req: AuthRequest, res: Response,
     // Columns saved before `quarter` existed have no such field (lean() skips schema defaults).
     const rawColumns = await JournalColumnModel.find({
       classId: { $in: [classId, ...previousClassIds] },
+      date: { $gte: from, $lte: to },
       $or: [{ quarter }, { quarter: { $exists: false } }],
     })
       .select('-_id -__v')
@@ -132,16 +144,21 @@ journalRouter.get('/board', requireAuth, async (req: AuthRequest, res: Response,
       })
       .filter((c) => c.quarter === quarter)
 
-    const [entries, quarterGrades] = await Promise.all([
+    const [entries, quarterGrades, heldDates] = await Promise.all([
       JournalEntryModel.find({ studentId: { $in: studentIds }, columnId: { $in: columns.map((c) => c.id) } })
         .select('-_id -__v')
         .lean(),
-      QuarterGradeModel.find({ studentId: { $in: studentIds }, quarter }).select('-_id -__v').lean(),
+      QuarterGradeModel.find({ studentId: { $in: studentIds }, schoolYear, quarter }).select('-_id -__v').lean(),
+      JournalColumnModel.distinct('date', { classId }),
     ])
+    // School years this class has lessons in, newest first; the current one is always offered.
+    const schoolYears = [...new Set([currentSchoolYear(), ...heldDates.map((d) => schoolYearOf(String(d)))])].sort((a, b) => b - a)
 
     res.json({
       classId,
       quarter,
+      schoolYear,
+      schoolYears,
       students,
       lessons,
       columns: columns.filter((c) => c.classId === classId),
@@ -161,6 +178,7 @@ journalRouter.put('/quarter-grade', requireAuth, requireRoles('admin', 'teacher'
     const studentId = String(body.studentId || '')
     const subjectId = body.subjectId == null ? '' : String(body.subjectId)
     const quarter = parseQuarter(body.quarter)
+    const schoolYear = parseSchoolYear(body.schoolYear)
     if (!studentId) throw new HttpError(400, 'O‘quvchi ko‘rsatilishi shart')
     if (body.grade !== null && ![2, 3, 4, 5].includes(body.grade)) throw new HttpError(400, 'Chorak bahosi 2 dan 5 gacha bo‘lishi kerak')
 
@@ -169,7 +187,7 @@ journalRouter.put('/quarter-grade', requireAuth, requireRoles('admin', 'teacher'
     const klass = await ClassGroupModel.findOne({ id: student.classId }).select('id teacherId tutorId').lean()
     if (!klass || !canTeachClass(req.user!, klass)) throw new HttpError(403, 'Bu sinf o‘quvchisiga baho qo‘yish huquqingiz yo‘q')
 
-    const filter = { studentId, subjectId, quarter }
+    const filter = { studentId, subjectId, schoolYear, quarter }
     if (body.grade === null) {
       await QuarterGradeModel.deleteOne(filter)
       res.json(null)
@@ -177,7 +195,7 @@ journalRouter.put('/quarter-grade', requireAuth, requireRoles('admin', 'teacher'
     }
     const saved = await QuarterGradeModel.findOneAndUpdate(
       filter,
-      { ...filter, id: `qg-${studentId}-${subjectId || 'none'}-${quarter}`, grade: body.grade, teacherId: req.user!.id },
+      { ...filter, id: `qg-${studentId}-${subjectId || 'none'}-${schoolYear}-${quarter}`, grade: body.grade, teacherId: req.user!.id },
       { upsert: true, new: true }
     )
       .select('-_id -__v')
