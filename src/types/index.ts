@@ -103,7 +103,6 @@ export interface PublicStudentDTO {
 export interface PublicLeaderboardEntryDTO {
   studentId: string
   name: string
-  code: string
   classId: string
   className: string
   grade: number

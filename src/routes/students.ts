@@ -4,8 +4,14 @@ import { ClassGroupModel } from '../models/ClassGroup.js'
 import { JournalEntryModel } from '../models/JournalEntry.js'
 import { PointsEventModel } from '../models/PointsEvent.js'
 import { generateUniqueStudentCode, StudentModel } from '../models/Student.js'
+import { BADGES } from '../data/badges.js'
+import { HttpError } from '../middleware/error.js'
+import { canTeachClass } from './journal.js'
 
 export const studentsRouter = Router()
+
+const NAME_MAX = 120
+const REWARD_MAX = 100
 
 function todayISO(): string {
   return new Date().toISOString().slice(0, 10)
@@ -26,7 +32,7 @@ studentsRouter.get('/', requireAuth, async (req: Request, res: Response, next: N
 // POST /api/students (admin, or class teacher/tutor)
 studentsRouter.post('/', requireAuth, requireRoles('admin', 'teacher'), async (req: Request, res: Response, next: NextFunction) => {
   try {
-    const { name, classId, points, badges } = req.body || {}
+    const { name, classId } = req.body || {}
 
     const trimmedName = String(name || '').trim()
     if (!trimmedName || !classId) {
@@ -51,18 +57,11 @@ studentsRouter.post('/', requireAuth, requireRoles('admin', 'teacher'), async (r
       }
     }
 
-    const id = `s${Date.now()}`
-    const parsedPoints = Math.max(0, Number(points) || 0)
-    const uniqueBadges = Array.isArray(badges) ? [...new Set(badges)] : []
-    const studentCode = (req.body?.code && String(req.body.code).trim()) || (await generateUniqueStudentCode())
-
     const student = await StudentModel.create({
-      id,
-      name: trimmedName,
-      classId: String(classId),
-      code: studentCode,
-      points: parsedPoints,
-      badges: uniqueBadges,
+      id: `s${Date.now()}${Math.random().toString(36).slice(2, 6)}`,
+      name: trimmedName.slice(0, NAME_MAX),
+      classId: klass.id,
+      code: await generateUniqueStudentCode(),
     })
 
     res.status(201).json(student)
@@ -92,9 +91,14 @@ studentsRouter.patch('/:id', requireAuth, requireRoles('admin', 'teacher'), asyn
       }
     }
 
-    const { name, classId, points, badges, code } = req.body || {}
+    // Points and badges only change through the journal and /points, so they leave a history.
+    const { name, classId, code } = req.body || {}
 
-    if (name !== undefined) student.name = String(name).trim()
+    if (name !== undefined) {
+      const trimmed = String(name).trim()
+      if (!trimmed) throw new HttpError(400, 'O‘quvchi ismi bo‘sh bo‘lmasligi kerak')
+      student.name = trimmed.slice(0, NAME_MAX)
+    }
     if (classId !== undefined) {
       const targetKlass = await ClassGroupModel.findOne({ id: String(classId) })
       if (!targetKlass) {
@@ -103,11 +107,7 @@ studentsRouter.patch('/:id', requireAuth, requireRoles('admin', 'teacher'), asyn
       }
       student.classId = targetKlass.id
     }
-    if (code !== undefined) {
-      student.code = code === 'regenerate' ? await generateUniqueStudentCode() : String(code).trim()
-    }
-    if (points !== undefined) student.points = Math.max(0, Number(points))
-    if (Array.isArray(badges)) student.badges = [...new Set(badges)]
+    if (code === 'regenerate') student.code = await generateUniqueStudentCode()
 
     await student.save()
     res.json(student)
@@ -137,10 +137,12 @@ studentsRouter.delete('/:id', requireAuth, requireRoles('admin', 'teacher'), asy
       }
     }
 
-    // Cascade delete journal entries and points history
-    await JournalEntryModel.deleteMany({ studentId: student.id })
-    await PointsEventModel.deleteMany({ studentId: student.id })
-    await StudentModel.deleteOne({ id: student.id })
+    await Promise.all([
+      JournalEntryModel.deleteMany({ studentId: student.id }),
+      PointsEventModel.deleteMany({ studentId: student.id }),
+      ClassGroupModel.updateMany({ leaderId: student.id }, { $set: { leaderId: null } }),
+      StudentModel.deleteOne({ id: student.id }),
+    ])
 
     res.status(204).send()
   } catch (err) {
@@ -151,34 +153,40 @@ studentsRouter.delete('/:id', requireAuth, requireRoles('admin', 'teacher'), asy
 // POST /api/students/:id/points (admin, teacher)
 studentsRouter.post('/:id/points', requireAuth, requireRoles('admin', 'teacher'), async (req: Request, res: Response, next: NextFunction) => {
   try {
-    const student = await StudentModel.findOne({ id: req.params.id })
-    if (!student) {
-      res.status(404).json({ detail: 'O‘quvchi topilmadi' })
-      return
+    const student = await StudentModel.findOne({ id: req.params.id }).select('id classId').lean()
+    if (!student) throw new HttpError(404, 'O‘quvchi topilmadi')
+
+    const klass = await ClassGroupModel.findOne({ id: student.classId }).select('id teacherId tutorId').lean()
+    if (!klass || !canTeachClass((req as AuthRequest).user!, klass)) {
+      throw new HttpError(403, 'Bu sinf o‘quvchisini rag‘batlantirish huquqingiz yo‘q')
     }
 
     const { points, badgeId, reason } = req.body || {}
-    const delta = Number(points) || 0
-
-    student.points = Math.max(0, student.points + delta)
-
-    if (badgeId && typeof badgeId === 'string' && !student.badges.includes(badgeId)) {
-      student.badges.push(badgeId)
+    const delta = Number(points ?? 0)
+    if (!Number.isInteger(delta) || Math.abs(delta) > REWARD_MAX) {
+      throw new HttpError(400, `Ball -${REWARD_MAX} dan ${REWARD_MAX} gacha butun son bo‘lishi kerak`)
     }
+    if (badgeId != null && !BADGES.some((b) => b.id === badgeId)) throw new HttpError(400, 'Bunday nishon mavjud emas')
+    if (delta === 0 && !badgeId) throw new HttpError(400, 'Ball yoki nishon tanlanishi shart')
 
-    const eventId = `pe-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`
-    await PointsEventModel.create({
-      id: eventId,
-      studentId: student.id,
-      date: todayISO(),
-      delta,
-      source: 'reward',
-      reason: reason || (delta >= 0 ? `+${delta} ball` : `${delta} ball`),
-      badgeId: badgeId || null,
-    })
-
-    await student.save()
-    res.json(student)
+    const [updated] = await Promise.all([
+      StudentModel.findOneAndUpdate(
+        { id: student.id },
+        { $inc: { points: delta }, ...(badgeId ? { $addToSet: { badges: badgeId } } : {}) },
+        { new: true }
+      ).lean(),
+      PointsEventModel.create({
+        id: `pe-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+        studentId: student.id,
+        date: todayISO(),
+        delta,
+        source: 'reward',
+        reason: String(reason || (delta >= 0 ? `+${delta} ball` : `${delta} ball`)).slice(0, 200),
+        badgeId: badgeId || null,
+        classId: student.classId,
+      }),
+    ])
+    res.json(updated)
   } catch (err) {
     next(err)
   }

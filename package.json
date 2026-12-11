@@ -9,9 +9,11 @@
   },
   "scripts": {
     "dev": "tsx watch src/server.ts",
+    "dev:memory": "tsx watch dev/memory-server.ts",
     "clean": "tsx src/scripts/cleanProduction.ts",
     "build": "tsc",
-    "start": "node dist/server.js"
+    "start": "node dist/server.js",
+    "test": "node --import tsx --test --test-concurrency=1 \"test/*.test.ts\""
   },
   "dependencies": {
     "@types/bcryptjs": "^2.4.6",
@@ -32,6 +34,7 @@
     "typescript": "^5.7.3"
   },
   "devDependencies": {
+    "mongodb-memory-server": "^12.0.0",
     "tsx": "^4.19.2"
   }
 }

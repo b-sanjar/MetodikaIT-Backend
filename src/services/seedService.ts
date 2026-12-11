@@ -94,36 +94,28 @@ export async function ensureDefaultSubjects(): Promise<void> {
   }
 }
 
+/** Creates the first admin from ADMIN_* env vars. Existing users are never modified or removed. */
 export async function ensureAdminUser(): Promise<void> {
-  const adminLogin = process.env.ADMIN_LOGIN || 'burxonovsanjar21@gmail.com'
-  const adminPassword = process.env.ADMIN_PASSWORD || 'AXL007_c3'
-  const adminName = process.env.ADMIN_NAME || 'Sanjar Burxonov'
+  if (await UserModel.exists({ role: 'admin' })) return
 
-  const admin = await UserModel.findOne({ login: adminLogin })
-  if (!admin) {
-    const passwordHash = await bcrypt.hash(adminPassword, 10)
-    await UserModel.deleteMany({ login: { $ne: adminLogin } })
-    await UserModel.create({
-      id: 'u-admin',
-      name: adminName,
-      login: adminLogin,
-      passwordHash,
-      role: 'admin',
-      title: 'Platforma administratori',
-      photo: '',
-    })
-    console.log(`[Admin] Yangi admin yaratildi: ${adminName} (${adminLogin})`)
-  } else {
-    const isPasswordMatch = await bcrypt.compare(adminPassword, admin.passwordHash)
-    if (!isPasswordMatch || admin.name !== adminName || admin.role !== 'admin') {
-      admin.name = adminName
-      admin.passwordHash = isPasswordMatch ? admin.passwordHash : await bcrypt.hash(adminPassword, 10)
-      admin.role = 'admin'
-      admin.title = 'Platforma administratori'
-      await admin.save()
-      console.log(`[Admin] Admin hisobi yangilandi: ${adminName} (${adminLogin})`)
-    }
+  const adminLogin = process.env.ADMIN_LOGIN?.trim()
+  const adminPassword = process.env.ADMIN_PASSWORD
+  if (!adminLogin || !adminPassword) {
+    console.warn('[Admin] Bazada admin yo‘q, ADMIN_LOGIN va ADMIN_PASSWORD o‘rnatilmagan — admin yaratilmadi')
+    return
   }
+
+  const adminName = process.env.ADMIN_NAME?.trim() || 'Administrator'
+  await UserModel.create({
+    id: 'u-admin',
+    name: adminName,
+    login: adminLogin,
+    passwordHash: await bcrypt.hash(adminPassword, 10),
+    role: 'admin',
+    title: 'Platforma administratori',
+    photo: '',
+  })
+  console.log(`[Admin] Yangi admin yaratildi: ${adminName}`)
 }
 
 /**

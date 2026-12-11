@@ -174,11 +174,21 @@ lessonsRouter.post('/', requireAuth, requireRoles('admin', 'teacher'), async (re
 })
 
 // PATCH /api/lessons/:id (admin, teacher)
-lessonsRouter.patch('/:id', requireAuth, requireRoles('admin', 'teacher'), async (req: Request, res: Response, next: NextFunction) => {
+lessonsRouter.patch('/:id', requireAuth, requireRoles('admin', 'teacher'), async (req: AuthRequest, res: Response, next: NextFunction) => {
   try {
     const lesson = await LessonModel.findOne({ id: req.params.id })
     if (!lesson) {
       res.status(404).json({ detail: 'Dars topilmadi' })
+      return
+    }
+
+    const user = req.user!
+    const canEdit =
+      user.role === 'admin' ||
+      lesson.authorId === user.id ||
+      (!!lesson.subjectId && (user.subjectIds || []).includes(lesson.subjectId))
+    if (!canEdit) {
+      res.status(403).json({ detail: 'Bu darsni faqat admin, muallif yoki shu fan o‘qituvchisi tahrirlay oladi' })
       return
     }
 

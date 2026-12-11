@@ -4,6 +4,13 @@ import { connectDB } from '../config/db.js'
 import { cleanEverything } from '../services/seedService.js'
 
 async function run() {
+  const dbName = new URL((process.env.MONGODB_URI || '').replace(/^mongodb(\+srv)?:/, 'http:')).pathname.slice(1)
+  const confirm = process.argv.find((a) => a.startsWith('--confirm='))?.slice('--confirm='.length)
+  if (!dbName || confirm !== dbName) {
+    console.error(`Bu buyruq "${dbName || '?'}" bazasidagi BARCHA ma’lumotlarni o‘chiradi.`)
+    console.error(`Davom etish uchun: npm run clean -- --confirm=${dbName || '<baza-nomi>'}`)
+    process.exit(1)
+  }
   try {
     await connectDB()
     await cleanEverything()

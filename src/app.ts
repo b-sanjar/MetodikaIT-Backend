@@ -30,34 +30,33 @@ app.use(
   })
 )
 
-// CORS configuration
-const rawClientUrl = process.env.CLIENT_URL || ''
-const allowedOrigins = rawClientUrl
-  ? rawClientUrl.split(',').map((s) => s.trim().replace(/\/+$/, ''))
-  : ['*']
+// Render terminates TLS in front of the app; without this every client shares the proxy's IP
+// and the rate limiters below would throttle everyone together.
+app.set('trust proxy', 1)
+
+// Auth is a Bearer token (no cookies), so CORS only decides which sites may call the API.
+const allowedOrigins = (process.env.CLIENT_URL || '*')
+  .split(',')
+  .map((s) => s.trim().replace(/\/+$/, ''))
+  .filter(Boolean)
 
 app.use(
   cors({
     origin: (origin, callback) => {
-      // Allow requests with no origin (e.g. mobile apps, curl, server-to-server)
-      if (!origin) return callback(null, true)
-      if (allowedOrigins.includes('*') || allowedOrigins.includes(origin)) {
-        return callback(null, true)
-      }
-      // Automatically allow Vercel domains, Render domains, and localhost
       if (
-        origin.endsWith('.vercel.app') ||
-        origin.endsWith('.onrender.com') ||
-        origin.startsWith('http://localhost:') ||
-        origin.startsWith('http://127.0.0.1:')
+        !origin ||
+        allowedOrigins.includes('*') ||
+        allowedOrigins.includes(origin) ||
+        /^http:\/\/(localhost|127\.0\.0\.1):\d+$/.test(origin)
       ) {
-        return callback(null, true)
+        callback(null, true)
+        return
       }
-      return callback(null, true)
+      callback(null, false)
     },
-    credentials: true,
     methods: ['GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'OPTIONS'],
-    allowedHeaders: ['Content-Type', 'Authorization', 'X-Requested-With', 'X-Parent-Code', 'Accept'],
+    allowedHeaders: ['Content-Type', 'Authorization', 'Accept'],
+    maxAge: 86400,
   })
 )
 
@@ -66,16 +65,15 @@ app.use((req, res, next) => {
   const start = Date.now()
   res.on('finish', () => {
     const duration = Date.now() - start
-    if (req.originalUrl !== '/api/health') {
+    if (req.originalUrl !== '/api/health' && process.env.NODE_ENV !== 'test') {
       console.log(`[API] ${req.method} ${req.originalUrl} ${res.statusCode} - ${duration}ms`)
     }
   })
   next()
 })
 
-// Parse JSON request body (up to 15MB for base64 photo avatars)
-app.use(express.json({ limit: '15mb' }))
-app.use(express.urlencoded({ extended: true, limit: '15mb' }))
+// Avatars arrive as ~30 KB base64 JPEGs (see the frontend's fileToAvatarDataURL)
+app.use(express.json({ limit: '1mb' }))
 
 // Rate limiting for login (brute force protection)
 const loginLimiter = rateLimit({

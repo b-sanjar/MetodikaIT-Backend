@@ -7,6 +7,7 @@ export interface IJournalColumn extends Document {
   lessonId: string
   quarter?: number
   lessonType?: string
+  subjectId?: string | null
 }
 
 const JournalColumnSchema = new Schema<IJournalColumn>(
@@ -16,7 +17,8 @@ const JournalColumnSchema = new Schema<IJournalColumn>(
     date: { type: String, required: true },
     lessonId: { type: String, required: true },
     quarter: { type: Number, min: 1, max: 4, default: 1 },
-    lessonType: { type: String, default: 'standard' },
+    lessonType: { type: String, enum: ['standard', 'control', 'practical'], default: 'standard' },
+    subjectId: { type: String, default: null },
   },
   {
     timestamps: true,

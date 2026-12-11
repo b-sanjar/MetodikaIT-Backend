@@ -1,4 +1,5 @@
 import { NextFunction, Request, Response } from 'express'
+import { randomBytes } from 'node:crypto'
 import jwt from 'jsonwebtoken'
 import { ClassGroupModel } from '../models/ClassGroup.js'
 import { SubjectModel } from '../models/Subject.js'
@@ -14,7 +15,17 @@ export interface AuthRequest extends Request {
   user?: AuthUser
 }
 
-export const JWT_SECRET = process.env.JWT_SECRET || 'metodika_it_secret_key_2026_super_secure'
+function resolveJwtSecret(): string {
+  const secret = process.env.JWT_SECRET?.trim()
+  if (secret) return secret
+  if (process.env.NODE_ENV === 'production') {
+    throw new Error('JWT_SECRET muhit o‘zgaruvchisi o‘rnatilmagan')
+  }
+  console.warn('[Auth] JWT_SECRET o‘rnatilmagan — faqat shu jarayon uchun tasodifiy kalit ishlatilmoqda')
+  return randomBytes(32).toString('hex')
+}
+
+export const JWT_SECRET = resolveJwtSecret()
 
 export function generateToken(payload: { sub: string; kind: 'user' | 'teacher'; role: Role }): string {
   return jwt.sign(payload, JWT_SECRET, { expiresIn: '30d' })
@@ -46,17 +57,27 @@ export async function requireAuth(req: AuthRequest, res: Response, next: NextFun
     return
   }
 
-  const token = authHeader.slice(7)
+  let decoded: { sub: string; kind: 'user' | 'teacher' | 'parent'; role: Role }
   try {
-    const decoded = jwt.verify(token, JWT_SECRET) as { sub: string; kind: 'user' | 'teacher'; role: Role }
-    const now = Date.now()
-    const cached = authUserCache.get(decoded.sub)
+    decoded = jwt.verify(authHeader.slice(7), JWT_SECRET) as typeof decoded
+  } catch {
+    res.status(401).json({ detail: 'Token yaroqsiz' })
+    return
+  }
+  if (decoded.kind !== 'user' && decoded.kind !== 'teacher') {
+    res.status(401).json({ detail: 'Token yaroqsiz' })
+    return
+  }
 
-    if (cached && cached.expiresAt > now) {
-      req.user = cached.user
-      return next()
-    }
+  const now = Date.now()
+  const cached = authUserCache.get(decoded.sub)
+  if (cached && cached.expiresAt > now) {
+    req.user = cached.user
+    next()
+    return
+  }
 
+  try {
     if (decoded.kind === 'teacher') {
       const teacher = await TeacherModel.findOne({ id: decoded.sub })
         .select('id name login photo subjectId subjectIds classIds')
@@ -124,10 +145,11 @@ export async function requireAuth(req: AuthRequest, res: Response, next: NextFun
       authUserCache.set(decoded.sub, { user: authUser, expiresAt: now + 45_000 })
       req.user = authUser
     }
-    next()
-  } catch (_err) {
-    res.status(401).json({ detail: 'Token yaroqsiz' })
+  } catch (err) {
+    next(err)
+    return
   }
+  next()
 }
 
 export function requireRoles(...roles: Role[]) {

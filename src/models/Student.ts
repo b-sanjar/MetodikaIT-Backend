@@ -19,7 +19,7 @@ const StudentSchema = new Schema<IStudent>(
     name: { type: String, required: true, trim: true },
     classId: { type: String, required: true, index: true },
     code: { type: String, trim: true, sparse: true, index: true },
-    points: { type: Number, default: 0, min: 0 },
+    points: { type: Number, default: 0 },
     badges: { type: [String], default: [] },
   },
   {

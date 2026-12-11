@@ -47,76 +47,34 @@ export interface ParentRequest extends Request {
   }
 }
 
-/**
- * Security Gatekeeper Middleware:
- * Ensures only parents with a valid PIN token or active PIN, or authenticated teachers/admins
- * can access parent data and leaderboard.
- */
-function buildCodeQueries(input: string) {
-  const raw = String(input || '').trim()
-  const clean = raw.toUpperCase()
-  const cleanNoDash = clean.replace(/[\s-]/g, '')
-  const formattedWithDash =
-    cleanNoDash.length === 7 && /^[A-Z]{2}\d{5}$/.test(cleanNoDash)
-      ? `${cleanNoDash.slice(0, 2)}-${cleanNoDash.slice(2)}`
-      : clean
-
-  return [
-    { code: raw },
-    { code: clean },
-    { code: cleanNoDash },
-    { code: formattedWithDash },
-    { id: raw },
-  ]
+/** Accepts "ab12345", "AB 12345" or "AB-12345" for a stored "AB-12345". */
+function normalizeCode(input: string): string {
+  const compact = String(input || '').trim().toUpperCase().replace(/[\s-]/g, '')
+  return /^[A-Z]{2}\d{5}$/.test(compact) ? `${compact.slice(0, 2)}-${compact.slice(2)}` : compact
 }
 
-async function requireParentOrAuth(req: ParentRequest, res: Response, next: NextFunction): Promise<void> {
+/**
+ * A parent token (from POST /verify) or a staff token. Codes are only ever checked at /verify,
+ * which is the rate-limited endpoint.
+ */
+function requireParentOrAuth(req: ParentRequest, res: Response, next: NextFunction): void {
   const authHeader = req.headers.authorization
-
-  // 1. Check Bearer token
-  if (authHeader && authHeader.startsWith('Bearer ')) {
-    const token = authHeader.slice(7)
+  if (authHeader?.startsWith('Bearer ')) {
     try {
-      const decoded = jwt.verify(token, JWT_SECRET) as any
+      const decoded = jwt.verify(authHeader.slice(7), JWT_SECRET) as any
       if (decoded.kind === 'parent') {
-        req.parentSession = {
-          studentId: decoded.studentId,
-          code: decoded.code,
-          classId: decoded.classId,
-        }
-        return next()
-      } else if (decoded.kind === 'user' || decoded.kind === 'teacher') {
-        // Teachers / admins are also permitted to view parent APIs
-        return next()
+        req.parentSession = { studentId: decoded.studentId, code: decoded.code, classId: decoded.classId }
+        next()
+        return
+      }
+      if (decoded.kind === 'user' || decoded.kind === 'teacher') {
+        next()
+        return
       }
     } catch {
-      // Invalid JWT — proceed to check code fallback
+      // fall through to 401
     }
   }
-
-  // 2. Check X-Parent-Code or query code
-  const codeHeader = req.headers['x-parent-code']
-  const queryCode = req.query.code
-  const rawCode = String(codeHeader || queryCode || '').trim()
-
-  if (rawCode) {
-    const student = await StudentModel.findOne({
-      $or: buildCodeQueries(rawCode),
-    })
-      .select('id code classId')
-      .lean()
-
-    if (student) {
-      req.parentSession = {
-        studentId: student.id,
-        code: student.code || student.id,
-        classId: student.classId,
-      }
-      return next()
-    }
-  }
-
-  // 3. Reject unauthorized access
   res.status(401).json({
     detail: 'Kirish taqiqlangan. Avval farzandingizning maxsus PIN-kodini kiritishingiz shart',
   })
@@ -139,11 +97,8 @@ function getCutoffDate(period: LeaderboardPeriod): string | null {
   return null
 }
 
-async function buildStudentData(studentIdOrCode: string): Promise<PublicStudentDTO | null> {
-  const student = await StudentModel.findOne({
-    $or: buildCodeQueries(studentIdOrCode),
-  }).lean()
-
+async function buildStudentData(filter: { id?: string; code?: string }): Promise<PublicStudentDTO | null> {
+  const student = await StudentModel.findOne(filter).lean()
   if (!student) return null
 
   const klass = await ClassGroupModel.findOne({ id: student.classId }).lean()
@@ -267,13 +222,13 @@ async function buildStudentData(studentIdOrCode: string): Promise<PublicStudentD
 // POST /api/public/verify (Rate-limited PIN verification)
 publicRouter.post('/verify', pinLimiter, async (req: Request, res: Response, next: NextFunction) => {
   try {
-    const rawCode = String(req.body?.code || '').trim()
-    if (!rawCode) {
+    const code = normalizeCode(String(req.body?.code ?? ''))
+    if (!code) {
       res.status(400).json({ detail: 'Farzandingizning maxsus PIN-kodini kiriting' })
       return
     }
 
-    const studentData = await buildStudentData(rawCode)
+    const studentData = await buildStudentData({ code })
     if (!studentData) {
       res.status(404).json({
         detail: 'Bunday PIN-kodli o‘quvchi topilmadi. Kodni tekshirib qayta urinib ko‘ring.',
@@ -299,13 +254,22 @@ publicRouter.post('/verify', pinLimiter, async (req: Request, res: Response, nex
 // GET /api/public/student (Protected by requireParentOrAuth)
 publicRouter.get('/student', requireParentOrAuth, async (req: ParentRequest, res: Response, next: NextFunction) => {
   try {
-    const targetCode = String(req.query.code || req.parentSession?.code || '').trim()
-    if (!targetCode) {
-      res.status(400).json({ detail: 'Farzand kodi (PIN) ko‘rsatilishi shart' })
+    // A parent only ever sees their own child, and only while the code they entered is still valid
+    // (regenerating a code logs the parent out). Staff pick a student by id.
+    const session = req.parentSession
+    const filter = session
+      ? { id: session.studentId, code: session.code }
+      : { id: String(req.query.studentId || '').trim() }
+    if (!filter.id) {
+      res.status(400).json({ detail: 'O‘quvchi ko‘rsatilishi shart' })
       return
     }
 
-    const studentData = await buildStudentData(targetCode)
+    const studentData = await buildStudentData(filter)
+    if (!studentData && session) {
+      res.status(401).json({ detail: 'PIN-kod yangilangan. Iltimos, yangi kodni kiriting' })
+      return
+    }
     if (!studentData) {
       res.status(404).json({ detail: 'O‘quvchi topilmadi' })
       return
@@ -374,7 +338,7 @@ publicRouter.get('/leaderboard', requireParentOrAuth, async (req: ParentRequest,
     }
 
     const [students, classes] = await Promise.all([
-      StudentModel.find(studentFilter).select('id name code classId points').lean(),
+      StudentModel.find(studentFilter).select('id name classId points').lean(),
       ClassGroupModel.find().select('id grade letter').lean(),
     ])
 
@@ -433,14 +397,12 @@ publicRouter.get('/leaderboard', requireParentOrAuth, async (req: ParentRequest,
 
     const studentInfoMap = new Map(students.map((s) => [s.id, s]))
 
-    // Data minimization: Clean display fields only
     const result: PublicLeaderboardEntryDTO[] = scores.map((e, index) => {
       const s = studentInfoMap.get(e.studentId)
       const c = s ? classMap.get(s.classId) : undefined
       return {
         studentId: e.studentId,
         name: s ? s.name : '—',
-        code: s ? s.code || s.id : '',
         classId: s ? s.classId : '',
         className: c ? c.name : '—',
         grade: c ? c.grade : 0,

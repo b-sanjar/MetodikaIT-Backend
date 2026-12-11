@@ -10,6 +10,7 @@ export interface IPointsEvent extends Document {
   badgeId: string | null
   subjectId?: string | null
   classId?: string | null
+  columnId?: string | null
 }
 
 const PointsEventSchema = new Schema<IPointsEvent>(
@@ -23,6 +24,7 @@ const PointsEventSchema = new Schema<IPointsEvent>(
     badgeId: { type: String, default: null },
     subjectId: { type: String, default: null, index: true },
     classId: { type: String, default: null, index: true },
+    columnId: { type: String, default: null, index: true },
   },
   {
     timestamps: true,

@@ -1,6 +1,5 @@
-import { JournalEntryModel } from '../models/JournalEntry.js'
 import { PointsEventModel } from '../models/PointsEvent.js'
-import { IStudent, StudentModel } from '../models/Student.js'
+import { StudentModel } from '../models/Student.js'
 import type { Attendance } from '../types/index.js'
 
 export const GRADE_POINTS: Record<number, number> = {
@@ -18,13 +17,12 @@ export const ATTENDANCE_POINTS: Record<Attendance, number> = {
   sababsiz: 0,
 }
 
+export const STREAK_LENGTH = 15
+
 export function cellPoints(grade: number | null | undefined, attendance: Attendance): number {
-  if (grade === 2) {
-    return -10
-  }
+  if (grade === 2) return GRADE_POINTS[2]
   const gPts = grade && GRADE_POINTS[grade] !== undefined ? GRADE_POINTS[grade] : 0
-  const aPts = ATTENDANCE_POINTS[attendance] ?? 0
-  return gPts + aPts
+  return gPts + (ATTENDANCE_POINTS[attendance] ?? 0)
 }
 
 export function reasonForCell(grade: number | null | undefined, attendance: Attendance): string {
@@ -39,77 +37,27 @@ export function reasonForCell(grade: number | null | undefined, attendance: Atte
   return 'Dars'
 }
 
-export async function checkAutoBadges(student: IStudent, newGrade: number | null | undefined): Promise<string | null> {
-  let awardedBadge: string | null = null
-
-  // 1. Star badge: awarded on first grade 5
-  if (newGrade === 5 && !student.badges.includes('star')) {
-    student.badges.push('star')
-    awardedBadge = 'star'
-  }
-
-  // 2. Streak badge: 15 consecutive 'keldi' lessons (3x ko'paytirildi)
-  if (!student.badges.includes('streak')) {
-    const latestEntries = await JournalEntryModel.find({ studentId: student.id })
-      .sort({ date: -1 })
-      .limit(15)
-      .select('attendance')
-      .lean()
-
-    if (latestEntries.length === 15 && latestEntries.every((e) => e.attendance === 'keldi')) {
-      student.badges.push('streak')
-      if (!awardedBadge) awardedBadge = 'streak'
-    }
-  }
-
-  return awardedBadge
+export function journalEventId(studentId: string, columnId: string): string {
+  return `pe-${studentId}-${columnId}`
 }
 
-export async function updateJournalCellPoints(
-  student: IStudent,
-  date: string,
-  newGrade: number | null | undefined,
-  newAttendance: Attendance,
-  prevGrade: number | null | undefined,
-  prevAttendance: Attendance | undefined,
-  subjectId?: string | null,
-  classId?: string | null,
-  columnId?: string | null
-): Promise<{ delta: number; awardedBadge: string | null }> {
-  const oldPts = prevAttendance !== undefined ? cellPoints(prevGrade, prevAttendance) : 0
-  const newPts = cellPoints(newGrade, newAttendance)
-  const netDelta = newPts - oldPts
+/** `latest` must be the student's most recent attendances, newest first. */
+export function earnsStreak(latest: Attendance[]): boolean {
+  return latest.length >= STREAK_LENGTH && latest.slice(0, STREAK_LENGTH).every((a) => a === 'keldi')
+}
 
-  student.points = Math.max(0, student.points + netDelta)
+/** Removes points events and takes their points back from the students they were given to. */
+export async function revokePointsEvents(filter: Record<string, unknown>): Promise<void> {
+  const events = await PointsEventModel.find(filter).select('_id studentId delta').lean()
+  if (!events.length) return
 
-  // Check automatic badges
-  const awardedBadge = await checkAutoBadges(student, newGrade)
+  const byStudent = new Map<string, number>()
+  for (const ev of events) byStudent.set(ev.studentId, (byStudent.get(ev.studentId) || 0) + ev.delta)
 
-  // Upsert PointsEvent for this journal cell (unique per column if provided)
-  const eventId = columnId
-    ? `pe-${student.id}-${columnId}`
-    : (subjectId ? `pe-${student.id}-${date}-${subjectId}` : `pe-${student.id}-${date}`)
-  if (newPts !== 0) {
-    await PointsEventModel.findOneAndUpdate(
-      { id: eventId },
-      {
-        id: eventId,
-        studentId: student.id,
-        date,
-        delta: newPts,
-        source: 'journal',
-        reason: reasonForCell(newGrade, newAttendance),
-        badgeId: awardedBadge,
-        subjectId: subjectId || null,
-        classId: classId || student.classId || null,
-      },
-      { upsert: true, new: true }
-    )
-  } else {
-    // If 0 points, remove existing journal event if any
-    await PointsEventModel.deleteOne({ id: eventId })
-  }
-
-  await student.save()
-  return { delta: netDelta, awardedBadge }
+  await Promise.all([
+    PointsEventModel.deleteMany({ _id: { $in: events.map((e) => e._id) } }),
+    StudentModel.bulkWrite(
+      [...byStudent].map(([id, total]) => ({ updateOne: { filter: { id }, update: { $inc: { points: -total } } } }))
+    ),
+  ])
 }
