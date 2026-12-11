@@ -7,6 +7,8 @@ export interface IStudent extends Document {
   code: string
   points: number
   badges: string[]
+  /** Classes the student was moved out of; their journal grades travel with the student. */
+  previousClassIds: string[]
 }
 
 export function generateStudentCode(): string {
@@ -21,6 +23,7 @@ const StudentSchema = new Schema<IStudent>(
     code: { type: String, trim: true, sparse: true, index: true },
     points: { type: Number, default: 0 },
     badges: { type: [String], default: [] },
+    previousClassIds: { type: [String], default: [] },
   },
   {
     timestamps: true,

@@ -6,6 +6,7 @@ import { JournalColumnModel } from '../models/JournalColumn.js'
 import { JournalEntryModel } from '../models/JournalEntry.js'
 import { LessonModel } from '../models/Lesson.js'
 import { PointsEventModel } from '../models/PointsEvent.js'
+import { QuarterGradeModel } from '../models/QuarterGrade.js'
 import { StudentModel } from '../models/Student.js'
 import {
   cellPoints,
@@ -66,6 +67,122 @@ journalRouter.get('/', requireAuth, async (req: AuthRequest, res: Response, next
     const classId = String(req.query.classId || '')
     if (!classId) throw new HttpError(400, 'Sinf (classId) ko‘rsatilishi shart')
     res.json(await JournalEntryModel.find({ classId }).sort({ date: 1 }).lean())
+  } catch (err) {
+    next(err)
+  }
+})
+
+const LESSON_SUMMARY = 'id grade quarter order title lessonType status subjectId subjectName'
+
+function quarterFromDate(date: string): number {
+  const month = Number(date.slice(5, 7))
+  if (month >= 9 && month <= 10) return 1
+  if (month >= 11) return 2
+  if (month <= 3) return 3
+  return 4
+}
+
+// GET /api/journal/board?classId=X&quarter=N — everything the journal page shows for one class and quarter.
+// Grades a transferred student got in their previous classes come along in `otherColumns`.
+journalRouter.get('/board', requireAuth, async (req: AuthRequest, res: Response, next: NextFunction) => {
+  try {
+    const classId = String(req.query.classId || '')
+    if (!classId) throw new HttpError(400, 'Sinf (classId) ko‘rsatilishi shart')
+    const quarter = parseQuarter(req.query.quarter)
+
+    const klass = await ClassGroupModel.findOne({ id: classId }).lean()
+    if (!klass) throw new HttpError(404, 'Sinf topilmadi')
+    if (req.user!.role === 'teacher' && !canTeachClass(req.user!, klass)) {
+      throw new HttpError(403, 'Bu sinf jurnalini ko‘rish huquqingiz yo‘q')
+    }
+
+    const [students, lessons] = await Promise.all([
+      StudentModel.find({ classId }).select('-_id -__v').sort({ name: 1 }).lean(),
+      LessonModel.find({ grade: klass.grade }).select(`-_id ${LESSON_SUMMARY}`).sort({ quarter: 1, order: 1 }).lean(),
+    ])
+    const studentIds = students.map((s) => s.id)
+    const previousClassIds = [...new Set(students.flatMap((s) => s.previousClassIds ?? []))].filter((id) => id !== classId)
+
+    // Columns saved before `quarter` existed have no such field (lean() skips schema defaults).
+    const rawColumns = await JournalColumnModel.find({
+      classId: { $in: [classId, ...previousClassIds] },
+      $or: [{ quarter }, { quarter: { $exists: false } }],
+    })
+      .select('-_id -__v')
+      .sort({ date: 1, createdAt: 1, id: 1 })
+      .lean()
+
+    const lessonById = new Map(lessons.map((l) => [l.id, l]))
+    const missingLessonIds = [...new Set(rawColumns.map((c) => c.lessonId).filter((id) => !lessonById.has(id)))]
+    if (missingLessonIds.length) {
+      const extra = await LessonModel.find({ id: { $in: missingLessonIds } }).select(`-_id ${LESSON_SUMMARY}`).lean()
+      for (const l of extra) lessonById.set(l.id, l)
+    }
+
+    const columns = rawColumns
+      .map((c) => {
+        const lesson = lessonById.get(c.lessonId)
+        return {
+          ...c,
+          quarter: c.quarter ?? lesson?.quarter ?? quarterFromDate(c.date),
+          lessonType: c.lessonType ?? 'standard',
+          subjectId: c.subjectId !== undefined ? c.subjectId : lesson?.subjectId ?? null,
+          lessonTitle: lesson?.title ?? 'Mavzu',
+        }
+      })
+      .filter((c) => c.quarter === quarter)
+
+    const [entries, quarterGrades] = await Promise.all([
+      JournalEntryModel.find({ studentId: { $in: studentIds }, columnId: { $in: columns.map((c) => c.id) } })
+        .select('-_id -__v')
+        .lean(),
+      QuarterGradeModel.find({ studentId: { $in: studentIds }, quarter }).select('-_id -__v').lean(),
+    ])
+
+    res.json({
+      classId,
+      quarter,
+      students,
+      lessons,
+      columns: columns.filter((c) => c.classId === classId),
+      otherColumns: columns.filter((c) => c.classId !== classId),
+      entries,
+      quarterGrades,
+    })
+  } catch (err) {
+    next(err)
+  }
+})
+
+// PUT /api/journal/quarter-grade — the teacher's own quarter grade; `grade: null` returns to the computed one
+journalRouter.put('/quarter-grade', requireAuth, requireRoles('admin', 'teacher'), async (req: AuthRequest, res: Response, next: NextFunction) => {
+  try {
+    const body = req.body || {}
+    const studentId = String(body.studentId || '')
+    const subjectId = body.subjectId == null ? '' : String(body.subjectId)
+    const quarter = parseQuarter(body.quarter)
+    if (!studentId) throw new HttpError(400, 'O‘quvchi ko‘rsatilishi shart')
+    if (body.grade !== null && ![2, 3, 4, 5].includes(body.grade)) throw new HttpError(400, 'Chorak bahosi 2 dan 5 gacha bo‘lishi kerak')
+
+    const student = await StudentModel.findOne({ id: studentId }).select('id classId').lean()
+    if (!student) throw new HttpError(404, 'O‘quvchi topilmadi')
+    const klass = await ClassGroupModel.findOne({ id: student.classId }).select('id teacherId tutorId').lean()
+    if (!klass || !canTeachClass(req.user!, klass)) throw new HttpError(403, 'Bu sinf o‘quvchisiga baho qo‘yish huquqingiz yo‘q')
+
+    const filter = { studentId, subjectId, quarter }
+    if (body.grade === null) {
+      await QuarterGradeModel.deleteOne(filter)
+      res.json(null)
+      return
+    }
+    const saved = await QuarterGradeModel.findOneAndUpdate(
+      filter,
+      { ...filter, id: `qg-${studentId}-${subjectId || 'none'}-${quarter}`, grade: body.grade, teacherId: req.user!.id },
+      { upsert: true, new: true }
+    )
+      .select('-_id -__v')
+      .lean()
+    res.json(saved)
   } catch (err) {
     next(err)
   }

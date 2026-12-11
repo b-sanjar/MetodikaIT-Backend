@@ -3,6 +3,7 @@ import { AuthRequest, requireAuth, requireRoles } from '../middleware/auth.js'
 import { ClassGroupModel } from '../models/ClassGroup.js'
 import { JournalEntryModel } from '../models/JournalEntry.js'
 import { PointsEventModel } from '../models/PointsEvent.js'
+import { QuarterGradeModel } from '../models/QuarterGrade.js'
 import { generateUniqueStudentCode, StudentModel } from '../models/Student.js'
 import { BADGES } from '../data/badges.js'
 import { HttpError } from '../middleware/error.js'
@@ -99,17 +100,28 @@ studentsRouter.patch('/:id', requireAuth, requireRoles('admin', 'teacher'), asyn
       if (!trimmed) throw new HttpError(400, 'O‘quvchi ismi bo‘sh bo‘lmasligi kerak')
       student.name = trimmed.slice(0, NAME_MAX)
     }
-    if (classId !== undefined) {
+    const fromClassId = student.classId
+    if (classId !== undefined && String(classId) !== fromClassId) {
       const targetKlass = await ClassGroupModel.findOne({ id: String(classId) })
       if (!targetKlass) {
         res.status(404).json({ detail: 'Ko‘chirilayotgan sinf topilmadi' })
         return
       }
       student.classId = targetKlass.id
+      if (!student.previousClassIds.includes(fromClassId)) student.previousClassIds.push(fromClassId)
     }
     if (code === 'regenerate') student.code = await generateUniqueStudentCode()
 
     await student.save()
+
+    // A transferred student takes their grades and points along; the old class keeps its lessons.
+    if (student.classId !== fromClassId) {
+      await Promise.all([
+        JournalEntryModel.updateMany({ studentId: student.id }, { $set: { classId: student.classId } }),
+        PointsEventModel.updateMany({ studentId: student.id }, { $set: { classId: student.classId } }),
+        ClassGroupModel.updateOne({ id: fromClassId, leaderId: student.id }, { $set: { leaderId: null } }),
+      ])
+    }
     res.json(student)
   } catch (err) {
     next(err)
@@ -140,6 +152,7 @@ studentsRouter.delete('/:id', requireAuth, requireRoles('admin', 'teacher'), asy
     await Promise.all([
       JournalEntryModel.deleteMany({ studentId: student.id }),
       PointsEventModel.deleteMany({ studentId: student.id }),
+      QuarterGradeModel.deleteMany({ studentId: student.id }),
       ClassGroupModel.updateMany({ leaderId: student.id }, { $set: { leaderId: null } }),
       StudentModel.deleteOne({ id: student.id }),
     ])

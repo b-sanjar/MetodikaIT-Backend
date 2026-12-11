@@ -30,9 +30,9 @@ app.use(
   })
 )
 
-// Render terminates TLS in front of the app; without this every client shares the proxy's IP
-// and the rate limiters below would throttle everyone together.
-app.set('trust proxy', 1)
+// Requests arrive through two proxies: Vercel's /api rewrite, then Render's load balancer.
+// Trusting both makes req.ip the user's address, so the rate limiters count each user apart.
+app.set('trust proxy', 2)
 
 // Auth is a Bearer token (no cookies), so CORS only decides which sites may call the API.
 const allowedOrigins = (process.env.CLIENT_URL || '*')

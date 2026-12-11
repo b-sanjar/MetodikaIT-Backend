@@ -75,3 +75,24 @@ describe('errors', () => {
     assert.equal(res.status, 413)
   })
 })
+
+describe('profile', () => {
+  test('saving a teacher profile keeps their subjects, classes and title', async () => {
+    const res = await ctx.api.patch('/api/profile', { name: 'Yangi Ism' }, ctx.tokens.teacher)
+    assert.equal(res.status, 200)
+    assert.equal(res.body.name, 'Yangi Ism')
+    assert.deepEqual(res.body.subjectIds, ['sub-it'])
+    assert.ok(res.body.classIds.includes('c-5a'))
+    assert.ok(!res.body.title.includes('IT va dasturlash') || res.body.subjectNames?.length)
+    assert.ok(!('kind' in res.body))
+  })
+
+  test('only small JPEG, PNG or WEBP avatars are accepted', async () => {
+    const patch = (photo: unknown) => ctx.api.patch('/api/profile', { photo }, ctx.tokens.teacher)
+    assert.equal((await patch('javascript:alert(1)')).status, 400)
+    assert.equal((await patch('data:image/svg+xml;base64,PHN2Zz4=')).status, 400)
+    assert.equal((await patch(`data:image/jpeg;base64,${'A'.repeat(500_000)}`)).status, 400)
+    assert.equal((await patch('data:image/png;base64,iVBORw0KGgo=')).status, 200)
+    assert.equal((await patch('none')).body.photo, '')
+  })
+})

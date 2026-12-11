@@ -5,6 +5,7 @@ import { ClassGroupModel } from '../models/ClassGroup.js'
 import { SubjectModel } from '../models/Subject.js'
 import { TeacherModel } from '../models/Teacher.js'
 import { UserModel } from '../models/User.js'
+import { HttpError } from '../middleware/error.js'
 import type { SessionUser } from '../types/index.js'
 
 export const authRouter = Router()
@@ -97,6 +98,21 @@ authRouter.post('/logout', (_req: Request, res: Response) => {
   res.status(204).send()
 })
 
+// Avatars are resized in the browser to a ~30 KB JPEG; anything else is refused.
+const PHOTO_MAX_LENGTH = 400_000
+
+function parsePhoto(photo: unknown): string {
+  if (photo === 'none' || photo === '') return ''
+  if (
+    typeof photo !== 'string' ||
+    !/^data:image\/(jpeg|png|webp);base64,[A-Za-z0-9+/=]+$/.test(photo) ||
+    photo.length > PHOTO_MAX_LENGTH
+  ) {
+    throw new HttpError(400, 'Rasm JPEG, PNG yoki WEBP formatida va 300 KB dan kichik bo‘lishi kerak')
+  }
+  return photo
+}
+
 // PATCH /api/profile
 async function handleUpdateProfile(req: AuthRequest, res: Response, next: NextFunction) {
   try {
@@ -113,7 +129,7 @@ async function handleUpdateProfile(req: AuthRequest, res: Response, next: NextFu
       if (name) teacher.name = String(name).trim()
       if (phone !== undefined) teacher.phone = String(phone).trim()
       if (email !== undefined) teacher.email = String(email).trim()
-      if (photo !== undefined) teacher.photo = photo === 'none' ? '' : photo
+      if (photo !== undefined) teacher.photo = parsePhoto(photo)
       if (password && String(password).trim()) {
         teacher.passwordHash = await bcrypt.hash(String(password), 10)
       }
@@ -121,15 +137,8 @@ async function handleUpdateProfile(req: AuthRequest, res: Response, next: NextFu
       await teacher.save()
       invalidateAuthCache(teacher.id)
 
-      const sessionUser: SessionUser = {
-        id: teacher.id,
-        name: teacher.name,
-        login: teacher.login,
-        role: 'teacher',
-        title: 'IT va dasturlash o‘qituvchisi',
-        photo: teacher.photo || '',
-      }
-      res.json(sessionUser)
+      const { kind: _kind, ...session } = currentUser
+      res.json({ ...session, name: teacher.name, photo: teacher.photo || '' } satisfies SessionUser)
     } else {
       const user = await UserModel.findOne({ id: currentUser.id })
       if (!user) {
@@ -138,7 +147,7 @@ async function handleUpdateProfile(req: AuthRequest, res: Response, next: NextFu
       }
 
       if (name) user.name = String(name).trim()
-      if (photo !== undefined) user.photo = photo === 'none' ? '' : photo
+      if (photo !== undefined) user.photo = parsePhoto(photo)
       if (password && String(password).trim()) {
         user.passwordHash = await bcrypt.hash(String(password), 10)
       }

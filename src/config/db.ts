@@ -34,7 +34,9 @@ export async function connectDB(): Promise<void> {
     serverSelectionTimeoutMS: isAtlas ? 8000 : 4000,
     connectTimeoutMS: 10000,
     socketTimeoutMS: 45000,
-    autoIndex: process.env.NODE_ENV !== 'production',
+    // Creating an index that already exists is a no-op, so this is cheap on every start
+    // and keeps production from running without the indexes the schemas declare.
+    autoIndex: true,
   }
 
   try {
