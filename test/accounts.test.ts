@@ -96,3 +96,10 @@ describe('profile', () => {
     assert.equal((await patch('none')).body.photo, '')
   })
 })
+
+test('API responses never carry Mongo’s internal _id or __v', async () => {
+  for (const path of ['/api/students?classId=c-5a', '/api/classes', '/api/journal/columns?classId=c-5a', '/api/subjects']) {
+    const body = JSON.stringify((await ctx.api.get(path, ctx.tokens.admin)).body)
+    assert.ok(!body.includes('"_id"') && !body.includes('"__v"'), path)
+  }
+})

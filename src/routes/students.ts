@@ -25,7 +25,7 @@ studentsRouter.get('/', requireAuth, async (req: Request, res: Response, next: N
   try {
     const { classId } = req.query
     const filter = classId ? { classId: String(classId) } : {}
-    const students = await StudentModel.find(filter).sort({ name: 1 }).lean()
+    const students = await StudentModel.find(filter).select('-_id -__v').sort({ name: 1 }).lean()
     res.json(students)
   } catch (err) {
     next(err)

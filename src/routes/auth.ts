@@ -1,12 +1,11 @@
 import bcrypt from 'bcryptjs'
 import { NextFunction, Request, Response, Router } from 'express'
 import { AuthRequest, generateToken, invalidateAuthCache, requireAuth } from '../middleware/auth.js'
-import { ClassGroupModel } from '../models/ClassGroup.js'
-import { SubjectModel } from '../models/Subject.js'
 import { TeacherModel } from '../models/Teacher.js'
 import { UserModel } from '../models/User.js'
 import { HttpError } from '../middleware/error.js'
 import type { SessionUser } from '../types/index.js'
+import { teacherSession, userSession } from '../services/teacherProfile.js'
 
 export const authRouter = Router()
 export const profileRouter = Router()
@@ -28,15 +27,7 @@ authRouter.post('/login', async (req: Request, res: Response, next: NextFunction
       const match = await bcrypt.compare(String(password), user.passwordHash)
       if (match) {
         const token = generateToken({ sub: user.id, kind: 'user', role: user.role })
-        const sessionUser: SessionUser = {
-          id: user.id,
-          name: user.name,
-          login: user.login,
-          role: user.role,
-          title: user.title || (user.role === 'admin' ? 'Platforma administratori' : 'Kuzatuvchi'),
-          photo: user.photo || '',
-        }
-        res.json({ token, user: sessionUser })
+        res.json({ token, user: userSession(user) })
         return
       }
     }
@@ -47,37 +38,7 @@ authRouter.post('/login', async (req: Request, res: Response, next: NextFunction
       const match = await bcrypt.compare(String(password), teacher.passwordHash)
       if (match) {
         const token = generateToken({ sub: teacher.id, kind: 'teacher', role: 'teacher' })
-        const teacherSubjectIds: string[] = Array.isArray(teacher.subjectIds) && teacher.subjectIds.length
-          ? teacher.subjectIds
-          : teacher.subjectId
-            ? [teacher.subjectId]
-            : []
-
-        const directClassIds: string[] = Array.isArray(teacher.classIds) ? teacher.classIds : []
-        const [subjects, ledClasses] = await Promise.all([
-          SubjectModel.find({ id: { $in: teacherSubjectIds } }),
-          ClassGroupModel.find({
-            $or: [{ teacherId: teacher.id }, { tutorId: teacher.id }],
-          }),
-        ])
-        const allClassIds = [...new Set([...directClassIds, ...ledClasses.map((c) => c.id)])]
-        const subjectNames = subjects.map((s) => s.name)
-        const title = subjectNames.length ? `${subjectNames.join(', ')} o‘qituvchisi` : 'Fan o‘qituvchisi'
-
-        const sessionUser: SessionUser = {
-          id: teacher.id,
-          name: teacher.name,
-          login: teacher.login,
-          role: 'teacher',
-          title,
-          photo: teacher.photo || '',
-          subjectId: teacherSubjectIds[0] || null,
-          subjectIds: teacherSubjectIds,
-          subjectName: subjectNames.join(', '),
-          subjectNames,
-          classIds: allClassIds,
-        }
-        res.json({ token, user: sessionUser })
+        res.json({ token, user: await teacherSession(teacher) })
         return
       }
     }
@@ -155,15 +116,7 @@ async function handleUpdateProfile(req: AuthRequest, res: Response, next: NextFu
       await user.save()
       invalidateAuthCache(user.id)
 
-      const sessionUser: SessionUser = {
-        id: user.id,
-        name: user.name,
-        login: user.login,
-        role: user.role,
-        title: user.title || (user.role === 'admin' ? 'Platforma administratori' : 'Kuzatuvchi'),
-        photo: user.photo || '',
-      }
-      res.json(sessionUser)
+      res.json(userSession(user))
     }
   } catch (err) {
     next(err)

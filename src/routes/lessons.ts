@@ -3,7 +3,6 @@ import { AuthRequest, requireAuth, requireRoles } from '../middleware/auth.js'
 import { JournalColumnModel } from '../models/JournalColumn.js'
 import { LessonModel } from '../models/Lesson.js'
 import { SubjectModel } from '../models/Subject.js'
-import { TeacherModel } from '../models/Teacher.js'
 import {
   EQUIPMENT_BASE,
   homeworkFor,
@@ -118,12 +117,7 @@ lessonsRouter.post('/', requireAuth, requireRoles('admin', 'teacher'), async (re
 
     // If author is a teacher, verify they are assigned to this subject
     if (req.user!.role === 'teacher') {
-      const teacher = await TeacherModel.findOne({ id: req.user!.id })
-      const teacherSubjectIds: string[] = Array.isArray(teacher?.subjectIds) && teacher?.subjectIds.length
-        ? teacher.subjectIds
-        : teacher?.subjectId
-          ? [teacher.subjectId]
-          : []
+      const teacherSubjectIds = req.user!.subjectIds ?? []
 
       if (!resolvedSubjectId || !teacherSubjectIds.includes(resolvedSubjectId)) {
         res.status(403).json({

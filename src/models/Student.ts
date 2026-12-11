@@ -11,10 +11,6 @@ export interface IStudent extends Document {
   previousClassIds: string[]
 }
 
-export function generateStudentCode(): string {
-  return Math.floor(100000 + Math.random() * 900000).toString()
-}
-
 const StudentSchema = new Schema<IStudent>(
   {
     id: { type: String, required: true, unique: true },

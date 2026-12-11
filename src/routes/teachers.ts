@@ -6,29 +6,11 @@ import { SubjectModel } from '../models/Subject.js'
 import { TeacherModel } from '../models/Teacher.js'
 import { UserModel } from '../models/User.js'
 import type { TeacherDTO } from '../types/index.js'
+import { loadTeacherProfile, subjectIdsOf } from '../services/teacherProfile.js'
 
 export const teachersRouter = Router()
 
-// Helper to assemble TeacherDTO with dynamic classIds and multiple subjects
 async function toTeacherDTO(teacher: any): Promise<TeacherDTO> {
-  const teacherSubjectIds: string[] = Array.isArray(teacher.subjectIds) && teacher.subjectIds.length
-    ? teacher.subjectIds
-    : teacher.subjectId
-      ? [teacher.subjectId]
-      : []
-
-  const directClassIds: string[] = Array.isArray(teacher.classIds) ? teacher.classIds : []
-
-  const [ledClasses, subjects] = await Promise.all([
-    ClassGroupModel.find({
-      $or: [{ teacherId: teacher.id }, { tutorId: teacher.id }],
-    }).select('id').lean(),
-    SubjectModel.find({ id: { $in: teacherSubjectIds } }).select('name').lean(),
-  ])
-
-  const allClassIds = [...new Set([...directClassIds, ...ledClasses.map((c) => c.id)])]
-  const subjectNames = subjects.map((s) => s.name)
-
   return {
     id: teacher.id,
     name: teacher.name,
@@ -36,11 +18,7 @@ async function toTeacherDTO(teacher: any): Promise<TeacherDTO> {
     email: teacher.email || '',
     login: teacher.login,
     photo: teacher.photo || '',
-    classIds: allClassIds,
-    subjectId: teacherSubjectIds[0] || null,
-    subjectIds: teacherSubjectIds,
-    subjectName: subjectNames.join(', '),
-    subjectNames,
+    ...(await loadTeacherProfile(teacher)),
   }
 }
 
@@ -73,11 +51,7 @@ teachersRouter.get('/', requireAuth, async (_req: Request, res: Response, next: 
     }
 
     const result: TeacherDTO[] = teachers.map((t) => {
-      const teacherSubjectIds: string[] = Array.isArray(t.subjectIds) && t.subjectIds.length
-        ? t.subjectIds
-        : t.subjectId
-          ? [t.subjectId]
-          : []
+      const teacherSubjectIds = subjectIdsOf(t)
       const subjectNames = teacherSubjectIds.map((sid) => subjectMap.get(sid)).filter(Boolean) as string[]
 
       const directClassIds: string[] = Array.isArray(t.classIds) ? t.classIds : []

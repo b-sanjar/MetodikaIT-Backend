@@ -1,11 +1,10 @@
 import { NextFunction, Request, Response } from 'express'
 import { randomBytes } from 'node:crypto'
 import jwt from 'jsonwebtoken'
-import { ClassGroupModel } from '../models/ClassGroup.js'
-import { SubjectModel } from '../models/Subject.js'
 import { TeacherModel } from '../models/Teacher.js'
 import { UserModel } from '../models/User.js'
 import type { Role, SessionUser } from '../types/index.js'
+import { teacherSession, userSession } from '../services/teacherProfile.js'
 
 export interface AuthUser extends SessionUser {
   kind: 'user' | 'teacher'
@@ -88,37 +87,7 @@ export async function requireAuth(req: AuthRequest, res: Response, next: NextFun
         return
       }
 
-      const teacherSubjectIds: string[] = Array.isArray(teacher.subjectIds) && teacher.subjectIds.length
-        ? teacher.subjectIds
-        : teacher.subjectId
-          ? [teacher.subjectId]
-          : []
-
-      const directClassIds: string[] = Array.isArray(teacher.classIds) ? teacher.classIds : []
-      const [subjects, ledClasses] = await Promise.all([
-        SubjectModel.find({ id: { $in: teacherSubjectIds } }).select('name').lean(),
-        ClassGroupModel.find({
-          $or: [{ teacherId: teacher.id }, { tutorId: teacher.id }],
-        }).select('id').lean(),
-      ])
-      const allClassIds = [...new Set([...directClassIds, ...ledClasses.map((c) => c.id)])]
-      const subjectNames = subjects.map((s) => s.name)
-      const title = subjectNames.length ? `${subjectNames.join(', ')} o‘qituvchisi` : 'Fan o‘qituvchisi'
-
-      const authUser: AuthUser = {
-        id: teacher.id,
-        name: teacher.name,
-        login: teacher.login,
-        role: 'teacher',
-        title,
-        photo: teacher.photo || '',
-        subjectId: teacherSubjectIds[0] || null,
-        subjectIds: teacherSubjectIds,
-        subjectName: subjectNames.join(', '),
-        subjectNames,
-        classIds: allClassIds,
-        kind: 'teacher',
-      }
+      const authUser: AuthUser = { ...(await teacherSession(teacher)), kind: 'teacher' }
 
       authUserCache.set(decoded.sub, { user: authUser, expiresAt: now + 45_000 })
       req.user = authUser
@@ -132,15 +101,7 @@ export async function requireAuth(req: AuthRequest, res: Response, next: NextFun
         return
       }
 
-      const authUser: AuthUser = {
-        id: user.id,
-        name: user.name,
-        login: user.login,
-        role: user.role,
-        title: user.title || (user.role === 'admin' ? 'Platforma administratori' : 'Kuzatuvchi'),
-        photo: user.photo || '',
-        kind: 'user',
-      }
+      const authUser: AuthUser = { ...userSession(user), kind: 'user' }
 
       authUserCache.set(decoded.sub, { user: authUser, expiresAt: now + 45_000 })
       req.user = authUser

@@ -33,6 +33,8 @@ app.use(
 // Requests arrive through two proxies: Vercel's /api rewrite, then Render's load balancer.
 // Trusting both makes req.ip the user's address, so the rate limiters count each user apart.
 app.set('trust proxy', 2)
+// Mongo's internal _id/__v never leave the API; every model has its own string `id`.
+app.set('json replacer', (key: string, value: unknown) => (key === '_id' || key === '__v' ? undefined : value))
 
 // Auth is a Bearer token (no cookies), so CORS only decides which sites may call the API.
 const allowedOrigins = (process.env.CLIENT_URL || '*')

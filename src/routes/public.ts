@@ -6,6 +6,7 @@ import { ClassGroupModel } from '../models/ClassGroup.js'
 import { PointsEventModel } from '../models/PointsEvent.js'
 import { StudentModel } from '../models/Student.js'
 import { SubjectModel } from '../models/Subject.js'
+import { scoreStudents } from '../services/leaderboard.js'
 import { studentYearReport } from '../services/yearGrades.js'
 import { parseSchoolYear } from '../utils/schoolYear.js'
 import type {
@@ -77,23 +78,6 @@ function requireParentOrAuth(req: ParentRequest, res: Response, next: NextFuncti
   res.status(401).json({
     detail: 'Kirish taqiqlangan. Avval farzandingizning maxsus PIN-kodini kiritishingiz shart',
   })
-}
-
-function getCutoffDate(period: LeaderboardPeriod): string | null {
-  const now = new Date()
-  if (period === 'week') {
-    now.setDate(now.getDate() - 7)
-    return now.toISOString().slice(0, 10)
-  }
-  if (period === 'month') {
-    now.setDate(now.getDate() - 30)
-    return now.toISOString().slice(0, 10)
-  }
-  if (period === 'quarter') {
-    now.setDate(now.getDate() - 90)
-    return now.toISOString().slice(0, 10)
-  }
-  return null
 }
 
 async function buildStudentData(filter: { id?: string; code?: string }): Promise<PublicStudentDTO | null> {
@@ -306,49 +290,7 @@ publicRouter.get('/leaderboard', requireParentOrAuth, async (req: ParentRequest,
     ])
 
     const classMap = new Map(classes.map((c) => [c.id, { name: `${c.grade}-«${c.letter}»`, grade: c.grade }]))
-    const studentIds = students.map((s) => s.id)
-
-    let scores: { studentId: string; points: number }[] = []
-
-    const hasSubjectFilter = subjectId && subjectId !== 'all'
-    const hasPeriodFilter = period !== 'all'
-
-    if (!hasSubjectFilter && !hasPeriodFilter) {
-      scores = students.map((s) => ({
-        studentId: s.id,
-        points: s.points,
-      }))
-    } else {
-      const eventFilter: Record<string, any> = {
-        studentId: { $in: studentIds },
-      }
-
-      if (hasPeriodFilter) {
-        const cutoff = getCutoffDate(period)
-        if (cutoff) {
-          eventFilter.date = { $gte: cutoff }
-        }
-      }
-
-      if (hasSubjectFilter) {
-        eventFilter.subjectId = subjectId
-      }
-
-      const aggregatedDeltas = await PointsEventModel.aggregate<{ _id: string; totalDelta: number }>([
-        { $match: eventFilter },
-        { $group: { _id: '$studentId', totalDelta: { $sum: '$delta' } } },
-      ])
-
-      const deltasMap = new Map<string, number>()
-      for (const row of aggregatedDeltas) {
-        deltasMap.set(row._id, row.totalDelta)
-      }
-
-      scores = students.map((s) => ({
-        studentId: s.id,
-        points: Math.max(0, deltasMap.get(s.id) || 0),
-      }))
-    }
+    const scores = await scoreStudents(students, period, subjectId)
 
     // Sort descending by points, then by name
     const studentNameMap = new Map(students.map((s) => [s.id, s.name]))
