@@ -74,22 +74,6 @@ export interface PublicStudentDTO {
     parallel: { position: number; total: number }
     class: { position: number; total: number }
   }
-  attendance: {
-    totalLessons: number
-    present: number
-    absent: number
-    late: number
-    ratePercent: number
-  }
-  subjectStats: {
-    subjectId: string
-    subjectName: string
-    color?: string
-    icon?: string
-    grades: number[]
-    averageGrade: number | null
-    totalPoints: number
-  }[]
   recentEvents: {
     id: string
     date: string

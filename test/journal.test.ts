@@ -2,6 +2,7 @@ import assert from 'node:assert/strict'
 import { after, before, describe, test } from 'node:test'
 import { startTestApp, type TestContext } from './helpers.js'
 import { currentSchoolYear, schoolYearOf } from '../src/utils/schoolYear.js'
+import { computeYearGrade } from '../src/services/yearGrades.js'
 
 let ctx: TestContext
 before(async () => {
@@ -223,5 +224,59 @@ describe('moving a student to another class', () => {
     // The old lesson can no longer be graded for them, but classmates of the new class still can.
     assert.equal((await setCell(colB.id, student.id, { grade: 4 })).status, 400)
     assert.equal((await setCell(col.id, classmate.id, { grade: 4 })).status, 200)
+  })
+})
+
+describe('annual grades', () => {
+  test('the annual grade is the average of the quarter grades so far, rounded half up', () => {
+    assert.equal(computeYearGrade([5, 4, null, null])?.grade, 5)
+    assert.equal(computeYearGrade([4, 3])?.grade, 4)
+    assert.deepEqual(computeYearGrade([3, 3, 4]), { grade: 3, average: 3.33, quarters: 3 })
+    assert.equal(computeYearGrade([null, null]), null)
+  })
+
+  test('a class’s year counts only that year’s quarters, overrides included', async () => {
+    const student = (await studentsOf('c-5b')).at(-1)
+    const q1 = (await openLesson({ classId: 'c-5b', date: '2026-10-06', lessonId: 'l-5-1-1', quarter: 1 })).body
+    const q2 = (await openLesson({ classId: 'c-5b', date: '2026-11-24', lessonId: 'l-5-2-1', quarter: 2 })).body
+    const old = (await openLesson({ classId: 'c-5b', date: '2025-10-07', lessonId: 'l-5-1-1', quarter: 1 })).body
+    await setCell(q1.id, student.id, { grade: 5 })
+    await setCell(q2.id, student.id, { grade: 4 })
+    await setCell(old.id, student.id, { grade: 2 })
+
+    const year = (y = 2026) => ctx.api.get(`/api/journal/year?classId=c-5b&year=${y}`, ctx.tokens.teacher)
+    const own = (body: any) => body.grades[student.id].find((g: any) => g.subjectId === 'sub-it')
+    let it = own((await year()).body)
+    assert.deepEqual(it.quarters.map((q: any) => q.grade), [5, 4, null, null])
+    assert.deepEqual(it.year, { grade: 5, average: 4.5, quarters: 2 })
+
+    await ctx.api.put(
+      '/api/journal/quarter-grade',
+      { studentId: student.id, subjectId: 'sub-it', quarter: 2, schoolYear: 2026, grade: 3 },
+      ctx.tokens.teacher,
+    )
+    it = own((await year()).body)
+    assert.equal(it.quarters[1].override, 3)
+    assert.equal(it.year.grade, 4)
+
+    const last = own((await year(2025)).body)
+    assert.deepEqual(last.quarters.map((q: any) => q.grade), [2, null, null, null])
+    assert.equal((await ctx.api.get('/api/journal/year?classId=c-5b', ctx.tokens.other)).status, 403)
+
+    const report = (await ctx.api.get(`/api/students/${student.id}/year?year=2026`, ctx.tokens.teacher)).body
+    assert.ok(report.entries.every((e: any) => e.date >= '2026-09-01' && e.quarter && e.subjectId !== undefined))
+    assert.ok(report.entries.some((e: any) => e.columnId === q2.id && e.quarter === 2 && e.lessonTitle))
+    assert.ok(report.schoolYears.includes(2025) && report.schoolYears.includes(2026))
+    assert.equal(report.grades[0].year.grade, 4)
+  })
+
+  test('a parent sees only their own child’s year', async () => {
+    const [child, other] = await studentsOf('c-5b')
+    const parent = (await ctx.api.post('/api/public/verify', { code: child.code })).body.token
+    const res = await ctx.api.get(`/api/public/year?year=2026&studentId=${other.id}`, parent)
+    assert.equal(res.status, 200)
+    assert.equal(res.body.studentId, child.id)
+    assert.equal((await ctx.api.get(`/api/public/year?studentId=${other.id}`, ctx.tokens.teacher)).body.studentId, other.id)
+    assert.equal((await ctx.api.get('/api/public/year?year=x', parent)).status, 400)
   })
 })

@@ -17,7 +17,9 @@ import {
   STREAK_LENGTH,
 } from '../services/pointsService.js'
 import type { Attendance } from '../types/index.js'
-import { currentSchoolYear, schoolYearOf, schoolYearRange } from '../utils/schoolYear.js'
+import { describeColumns, LESSON_SUMMARY } from '../services/journalColumns.js'
+import { loadYearGrades } from '../services/yearGrades.js'
+import { currentSchoolYear, parseSchoolYear, schoolYearOf, schoolYearRange } from '../utils/schoolYear.js'
 
 export const journalRouter = Router()
 
@@ -49,13 +51,6 @@ function parseQuarter(value: unknown): number {
   return quarter
 }
 
-function parseSchoolYear(value: unknown): number {
-  if (value === undefined || value === '') return currentSchoolYear()
-  const year = Number(value)
-  if (!Number.isInteger(year) || year < 2000 || year > 2100) throw new HttpError(400, 'O‘quv yili noto‘g‘ri')
-  return year
-}
-
 function parseLessonType(value: unknown): (typeof LESSON_TYPES)[number] {
   if (!LESSON_TYPES.includes(value as any)) throw new HttpError(400, 'Dars turi noto‘g‘ri')
   return value as (typeof LESSON_TYPES)[number]
@@ -79,16 +74,6 @@ journalRouter.get('/', requireAuth, async (req: AuthRequest, res: Response, next
     next(err)
   }
 })
-
-const LESSON_SUMMARY = 'id grade quarter order title lessonType status subjectId subjectName'
-
-function quarterFromDate(date: string): number {
-  const month = Number(date.slice(5, 7))
-  if (month >= 9 && month <= 10) return 1
-  if (month >= 11) return 2
-  if (month <= 3) return 3
-  return 4
-}
 
 // GET /api/journal/board?classId=X&quarter=N&year=Y — everything the journal page shows for one class and quarter
 // of a school year (default: the current one).
@@ -124,25 +109,9 @@ journalRouter.get('/board', requireAuth, async (req: AuthRequest, res: Response,
       .sort({ date: 1, createdAt: 1, id: 1 })
       .lean()
 
-    const lessonById = new Map(lessons.map((l) => [l.id, l]))
-    const missingLessonIds = [...new Set(rawColumns.map((c) => c.lessonId).filter((id) => !lessonById.has(id)))]
-    if (missingLessonIds.length) {
-      const extra = await LessonModel.find({ id: { $in: missingLessonIds } }).select(`-_id ${LESSON_SUMMARY}`).lean()
-      for (const l of extra) lessonById.set(l.id, l)
-    }
-
-    const columns = rawColumns
-      .map((c) => {
-        const lesson = lessonById.get(c.lessonId)
-        return {
-          ...c,
-          quarter: c.quarter ?? lesson?.quarter ?? quarterFromDate(c.date),
-          lessonType: c.lessonType ?? 'standard',
-          subjectId: c.subjectId !== undefined ? c.subjectId : lesson?.subjectId ?? null,
-          lessonTitle: lesson?.title ?? 'Mavzu',
-        }
-      })
-      .filter((c) => c.quarter === quarter)
+    const columns = (await describeColumns(rawColumns, new Map(lessons.map((l) => [l.id, l])))).filter(
+      (c) => c.quarter === quarter,
+    )
 
     const [entries, quarterGrades, heldDates] = await Promise.all([
       JournalEntryModel.find({ studentId: { $in: studentIds }, columnId: { $in: columns.map((c) => c.id) } })
@@ -166,6 +135,27 @@ journalRouter.get('/board', requireAuth, async (req: AuthRequest, res: Response,
       entries,
       quarterGrades,
     })
+  } catch (err) {
+    next(err)
+  }
+})
+
+// GET /api/journal/year?classId=X&year=Y — quarter and annual grades of a class's students for one school year
+journalRouter.get('/year', requireAuth, async (req: AuthRequest, res: Response, next: NextFunction) => {
+  try {
+    const classId = String(req.query.classId || '')
+    const schoolYear = parseSchoolYear(req.query.year)
+    const klass = await ClassGroupModel.findOne({ id: classId }).lean()
+    if (!klass) throw new HttpError(404, 'Sinf topilmadi')
+    if (req.user!.role === 'teacher' && !canTeachClass(req.user!, klass)) {
+      throw new HttpError(403, 'Bu sinf jurnalini ko‘rish huquqingiz yo‘q')
+    }
+    const students = await StudentModel.find({ classId }).select('-_id -__v').sort({ name: 1 }).lean()
+    const { grades } = await loadYearGrades(
+      students.map((s) => s.id),
+      schoolYear,
+    )
+    res.json({ classId, schoolYear, students, grades: Object.fromEntries(grades) })
   } catch (err) {
     next(err)
   }

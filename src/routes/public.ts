@@ -3,12 +3,11 @@ import rateLimit from 'express-rate-limit'
 import jwt from 'jsonwebtoken'
 import { generateParentToken, JWT_SECRET } from '../middleware/auth.js'
 import { ClassGroupModel } from '../models/ClassGroup.js'
-import { JournalColumnModel } from '../models/JournalColumn.js'
-import { JournalEntryModel } from '../models/JournalEntry.js'
-import { LessonModel } from '../models/Lesson.js'
 import { PointsEventModel } from '../models/PointsEvent.js'
 import { StudentModel } from '../models/Student.js'
 import { SubjectModel } from '../models/Subject.js'
+import { studentYearReport } from '../services/yearGrades.js'
+import { parseSchoolYear } from '../utils/schoolYear.js'
 import type {
   LeaderboardPeriod,
   PublicLeaderboardEntryDTO,
@@ -133,57 +132,8 @@ async function buildStudentData(filter: { id?: string; code?: string }): Promise
   ])
   const classRank = { position: higherClass + 1, total: Math.max(1, totalClass) }
 
-  // 2. Attendance & Grades & Recent Events
-  const [entries, events, subjects, columns, lessons] = await Promise.all([
-    JournalEntryModel.find({ studentId: student.id }).sort({ date: -1 }).lean(),
-    PointsEventModel.find({ studentId: student.id }).sort({ date: -1, createdAt: -1 }).limit(20).lean(),
-    SubjectModel.find().sort({ order: 1 }).lean(),
-    JournalColumnModel.find({ classId: student.classId }).lean(),
-    LessonModel.find().select('id subjectId').lean(),
-  ])
-
-  const totalLessons = entries.length
-  const present = entries.filter((e) => e.attendance === 'keldi').length
-  const absent = entries.filter((e) => e.attendance === 'kelmadi' || e.attendance === 'sababsiz' || e.attendance === 'sababli').length
-  const late = entries.filter((e) => e.attendance === 'kechikdi').length
-  const ratePercent = totalLessons > 0 ? Math.round(((present + late * 0.5) / totalLessons) * 100) : 100
-
-  const lessonSubjectMap = new Map(lessons.map((l) => [l.id, l.subjectId || 'sub-it']))
-  const columnSubjectMap = new Map(columns.map((c) => [c.date, lessonSubjectMap.get(c.lessonId) || 'sub-it']))
-
-  const subjectGradesMap = new Map<string, number[]>()
-  for (const entry of entries) {
-    if (entry.grade !== null && entry.grade !== undefined) {
-      const subjId = columnSubjectMap.get(entry.date) || 'sub-it'
-      const list = subjectGradesMap.get(subjId) || []
-      list.push(entry.grade)
-      subjectGradesMap.set(subjId, list)
-    }
-  }
-
-  const subjectPointsMap = new Map<string, number>()
-  for (const ev of events) {
-    if (ev.subjectId) {
-      subjectPointsMap.set(ev.subjectId, (subjectPointsMap.get(ev.subjectId) || 0) + ev.delta)
-    }
-  }
-
-  const subjectStats = subjects
-    .map((sub) => {
-      const grades = subjectGradesMap.get(sub.id) || []
-      const sum = grades.reduce((a, b) => a + b, 0)
-      const avg = grades.length > 0 ? Number((sum / grades.length).toFixed(1)) : null
-      return {
-        subjectId: sub.id,
-        subjectName: sub.name,
-        color: sub.color,
-        icon: sub.icon,
-        grades,
-        averageGrade: avg,
-        totalPoints: Math.max(0, subjectPointsMap.get(sub.id) || 0),
-      }
-    })
-    .filter((s) => s.grades.length > 0 || s.totalPoints > 0)
+  // 2. Recent points; grades and attendance come per school year from GET /year
+  const events = await PointsEventModel.find({ studentId: student.id }).sort({ date: -1, createdAt: -1 }).limit(20).lean()
 
   return {
     id: student.id,
@@ -200,14 +150,6 @@ async function buildStudentData(filter: { id?: string; code?: string }): Promise
       parallel: parallelRank,
       class: classRank,
     },
-    attendance: {
-      totalLessons,
-      present,
-      absent,
-      late,
-      ratePercent,
-    },
-    subjectStats,
     recentEvents: events.map((ev) => ({
       id: ev.id,
       date: ev.date,
@@ -276,6 +218,27 @@ publicRouter.get('/student', requireParentOrAuth, async (req: ParentRequest, res
     }
 
     res.json(studentData)
+  } catch (err) {
+    next(err)
+  }
+})
+
+// GET /api/public/year?year=Y — the child's grades in one school year (staff add ?studentId=)
+publicRouter.get('/year', requireParentOrAuth, async (req: ParentRequest, res: Response, next: NextFunction) => {
+  try {
+    const schoolYear = parseSchoolYear(req.query.year)
+    const session = req.parentSession
+    const filter = session ? { id: session.studentId, code: session.code } : { id: String(req.query.studentId || '').trim() }
+    const student = filter.id ? await StudentModel.exists(filter) : null
+    if (!student && session) {
+      res.status(401).json({ detail: 'PIN-kod yangilangan. Iltimos, yangi kodni kiriting' })
+      return
+    }
+    if (!student) {
+      res.status(404).json({ detail: 'O‘quvchi topilmadi' })
+      return
+    }
+    res.json(await studentYearReport(filter.id, schoolYear))
   } catch (err) {
     next(err)
   }

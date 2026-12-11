@@ -8,6 +8,8 @@ import { generateUniqueStudentCode, StudentModel } from '../models/Student.js'
 import { BADGES } from '../data/badges.js'
 import { HttpError } from '../middleware/error.js'
 import { canTeachClass } from './journal.js'
+import { studentYearReport } from '../services/yearGrades.js'
+import { parseSchoolYear } from '../utils/schoolYear.js'
 
 export const studentsRouter = Router()
 
@@ -215,6 +217,17 @@ studentsRouter.get('/:id/points-history', requireAuth, async (req: Request, res:
       .lean()
 
     res.json(events)
+  } catch (err) {
+    next(err)
+  }
+})
+
+// GET /api/students/:id/year?year=Y — the student's cells and quarter/annual grades in one school year
+studentsRouter.get('/:id/year', requireAuth, async (req: Request, res: Response, next: NextFunction) => {
+  try {
+    const schoolYear = parseSchoolYear(req.query.year)
+    if (!(await StudentModel.exists({ id: req.params.id }))) throw new HttpError(404, 'O‘quvchi topilmadi')
+    res.json(await studentYearReport(String(req.params.id), schoolYear))
   } catch (err) {
     next(err)
   }
