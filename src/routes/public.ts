@@ -1,6 +1,7 @@
 import { NextFunction, Request, Response, Router } from 'express'
 import rateLimit from 'express-rate-limit'
 import jwt from 'jsonwebtoken'
+import { BADGES } from '../data/badges.js'
 import { generateParentToken, JWT_SECRET } from '../middleware/auth.js'
 import { ClassGroupModel } from '../models/ClassGroup.js'
 import { PointsEventModel } from '../models/PointsEvent.js'
@@ -250,6 +251,7 @@ publicRouter.get('/meta', requireParentOrAuth, async (_req: Request, res: Respon
         letter: c.letter,
         name: `${c.grade}-«${c.letter}»`,
       })),
+      badges: BADGES,
     })
   } catch (err) {
     next(err)

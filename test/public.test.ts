@@ -46,3 +46,10 @@ test('regenerating a code logs the parent out', async () => {
 test('a parent token cannot be used on staff endpoints', async () => {
   assert.equal((await ctx.api.get('/api/students', parentToken)).status, 401)
 })
+
+test('the portal gets the badges a child can earn', async () => {
+  const res = await ctx.api.get('/api/public/meta', ctx.tokens.admin)
+  assert.equal(res.status, 200)
+  assert.ok(res.body.badges.length > 0)
+  assert.ok(res.body.badges.every((b: any) => b.id && b.name && b.description))
+})
