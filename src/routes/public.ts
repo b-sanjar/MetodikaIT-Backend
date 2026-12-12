@@ -31,7 +31,7 @@ const pinLimiter = rateLimit({
   windowMs: 15 * 60 * 1000, // 15 minutes
   max: 20, // max 20 attempts per IP
   message: {
-    detail: 'PIN-kod kiritish urinishlari juda ko‘payib ketdi. Xavfsizlik yuzasidan 15 daqiqadan so‘ng qayta urinib ko‘ring.',
+    detail: 'Kod juda ko‘p marta kiritildi. 15 daqiqadan so‘ng qayta urinib ko‘ring.',
   },
   standardHeaders: true,
   legacyHeaders: false,
@@ -76,7 +76,7 @@ function requireParentOrAuth(req: ParentRequest, res: Response, next: NextFuncti
     }
   }
   res.status(401).json({
-    detail: 'Kirish taqiqlangan. Avval farzandingizning maxsus PIN-kodini kiritishingiz shart',
+    detail: 'Avval farzandingizning kodini kiriting',
   })
 }
 
@@ -150,14 +150,14 @@ publicRouter.post('/verify', pinLimiter, async (req: Request, res: Response, nex
   try {
     const code = normalizeCode(String(req.body?.code ?? ''))
     if (!code) {
-      res.status(400).json({ detail: 'Farzandingizning maxsus PIN-kodini kiriting' })
+      res.status(400).json({ detail: 'Farzandingizning kodini kiriting' })
       return
     }
 
     const studentData = await buildStudentData({ code })
     if (!studentData) {
       res.status(404).json({
-        detail: 'Bunday PIN-kodli o‘quvchi topilmadi. Kodni tekshirib qayta urinib ko‘ring.',
+        detail: 'Bunday kodli o‘quvchi topilmadi. Kodni tekshirib, qayta kiriting.',
       })
       return
     }
@@ -193,7 +193,7 @@ publicRouter.get('/student', requireParentOrAuth, async (req: ParentRequest, res
 
     const studentData = await buildStudentData(filter)
     if (!studentData && session) {
-      res.status(401).json({ detail: 'PIN-kod yangilangan. Iltimos, yangi kodni kiriting' })
+      res.status(401).json({ detail: 'O‘quvchi kodi yangilangan. Yangi kodni kiriting' })
       return
     }
     if (!studentData) {
@@ -215,7 +215,7 @@ publicRouter.get('/year', requireParentOrAuth, async (req: ParentRequest, res: R
     const filter = session ? { id: session.studentId, code: session.code } : { id: String(req.query.studentId || '').trim() }
     const student = filter.id ? await StudentModel.exists(filter) : null
     if (!student && session) {
-      res.status(401).json({ detail: 'PIN-kod yangilangan. Iltimos, yangi kodni kiriting' })
+      res.status(401).json({ detail: 'O‘quvchi kodi yangilangan. Yangi kodni kiriting' })
       return
     }
     if (!student) {
