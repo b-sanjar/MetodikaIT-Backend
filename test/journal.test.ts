@@ -280,3 +280,41 @@ describe('annual grades', () => {
     assert.equal((await ctx.api.get('/api/public/year?year=x', parent)).status, 400)
   })
 })
+
+describe('home page overview', () => {
+  const overview = async (query = 'quarter=4&year=2026', token = ctx.tokens.teacher) =>
+    ctx.api.get(`/api/journal/overview?${query}`, token)
+
+  test('sums up a class’s quarter, weighing oraliq nazorat double', async () => {
+    const [a, b] = await studentsOf('c-5a')
+    const standard = (await openLesson({ date: '2027-04-12', quarter: 4 })).body
+    const control = (await openLesson({ date: '2027-04-19', quarter: 4, lessonType: 'control' })).body
+    await setCell(standard.id, a.id, { grade: 5, attendance: 'keldi' })
+    await setCell(control.id, a.id, { grade: 3, attendance: 'keldi' })
+    await setCell(control.id, b.id, { attendance: 'sababsiz' })
+
+    const { body } = await overview()
+    const own = body.classes.find((c: any) => c.classId === 'c-5a')
+    const marked = standard.entries.length + control.entries.length
+    assert.equal(own.lessons, 2)
+    assert.equal(own.average, 3.67)
+    assert.deepEqual(own.counts, { 5: 1, 4: 0, 3: 1, 2: 0 })
+    assert.deepEqual(own.trend, [5, 3])
+    assert.equal(own.attendancePct, Math.round(((marked - 1) / marked) * 100))
+    assert.equal(body.recent[0].id, control.id)
+    assert.equal(body.recent[0].absent, 1)
+  })
+
+  test('shows a teacher only their own classes and an admin all of them', async () => {
+    const ids = async (token: string) => (await overview('quarter=4&year=2026', token)).body.classes.map((c: any) => c.classId).sort()
+    assert.deepEqual(await ids(ctx.tokens.other), ['c-7a'])
+    assert.deepEqual(await ids(ctx.tokens.admin), ['c-5a', 'c-5b', 'c-7a'])
+  })
+
+  test('is empty where nothing was taught and refuses a bad quarter', async () => {
+    const { body } = await overview('quarter=4&year=2020')
+    assert.deepEqual(body.recent, [])
+    assert.ok(body.classes.every((c: any) => c.average === null && c.attendancePct === null))
+    assert.equal((await overview('quarter=9')).status, 400)
+  })
+})

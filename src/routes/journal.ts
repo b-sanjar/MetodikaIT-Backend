@@ -18,6 +18,7 @@ import {
 } from '../services/pointsService.js'
 import type { Attendance } from '../types/index.js'
 import { describeColumns, LESSON_SUMMARY } from '../services/journalColumns.js'
+import { loadJournalOverview } from '../services/journalOverview.js'
 import { loadYearGrades } from '../services/yearGrades.js'
 import { currentSchoolYear, parseSchoolYear, schoolYearOf, schoolYearRange } from '../utils/schoolYear.js'
 
@@ -135,6 +136,20 @@ journalRouter.get('/board', requireAuth, async (req: AuthRequest, res: Response,
       entries,
       quarterGrades,
     })
+  } catch (err) {
+    next(err)
+  }
+})
+
+// GET /api/journal/overview?quarter=N&year=Y — the home page's summary of the user's classes (every class for an admin)
+journalRouter.get('/overview', requireAuth, async (req: AuthRequest, res: Response, next: NextFunction) => {
+  try {
+    const quarter = parseQuarter(req.query.quarter)
+    const schoolYear = parseSchoolYear(req.query.year)
+    const user = req.user!
+    const classes = await ClassGroupModel.find().select('-_id id teacherId tutorId').lean()
+    const classIds = classes.filter((c) => user.role !== 'teacher' || canTeachClass(user, c)).map((c) => c.id)
+    res.json(await loadJournalOverview(classIds, schoolYear, quarter))
   } catch (err) {
     next(err)
   }
