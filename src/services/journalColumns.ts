@@ -1,7 +1,7 @@
 import { LessonModel } from '../models/Lesson.js'
 import { quarterFromDate } from '../utils/schoolYear.js'
 
-export const LESSON_SUMMARY = 'id grade quarter order title lessonType status subjectId subjectName'
+export const LESSON_SUMMARY = 'id grade quarter order title lessonType status subjectId subjectName createdAt'
 
 export interface LessonSummary {
   id: string

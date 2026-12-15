@@ -162,6 +162,7 @@ describe('journal board', () => {
     assert.equal(board.students.length, (await studentsOf('c-5a')).length)
     assert.ok(board.entries.every((e: any) => board.columns.some((c: any) => c.id === e.columnId)))
     assert.ok(board.lessons.length > 0 && !('theory' in board.lessons[0]))
+    assert.ok(board.lessons.every((l: any) => typeof l.createdAt === 'string'))
   })
 
   test('a school year runs from September to August', () => {
