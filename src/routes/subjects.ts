@@ -1,6 +1,7 @@
 import { NextFunction, Request, Response, Router } from 'express'
 import { requireAuth, requireRoles } from '../middleware/auth.js'
 import { LessonModel } from '../models/Lesson.js'
+import { ScheduleSlotModel } from '../models/Schedule.js'
 import { SubjectModel } from '../models/Subject.js'
 import { TeacherModel } from '../models/Teacher.js'
 
@@ -85,6 +86,21 @@ subjectsRouter.post('/', requireAuth, requireRoles('admin'), async (req: Request
   }
 })
 
+// PUT /api/subjects/order { ids } (admin only)
+subjectsRouter.put('/order', requireAuth, requireRoles('admin'), async (req: Request, res: Response, next: NextFunction) => {
+  try {
+    const ids: string[] = Array.isArray(req.body?.ids) ? [...new Set<string>(req.body.ids.map(String))] : []
+    if (!ids.length || ids.length !== (await SubjectModel.countDocuments()) || ids.length !== (await SubjectModel.countDocuments({ id: { $in: ids } }))) {
+      res.status(409).json({ detail: 'Fanlar ro‘yxati o‘zgargan. Sahifani yangilab, qaytadan suring' })
+      return
+    }
+    await SubjectModel.bulkWrite(ids.map((id, i) => ({ updateOne: { filter: { id }, update: { $set: { order: i + 1 } } } })))
+    res.status(204).send()
+  } catch (err) {
+    next(err)
+  }
+})
+
 // PATCH /api/subjects/:id (admin only)
 subjectsRouter.patch('/:id', requireAuth, requireRoles('admin'), async (req: Request, res: Response, next: NextFunction) => {
   try {
@@ -151,6 +167,7 @@ subjectsRouter.delete('/:id', requireAuth, requireRoles('admin'), async (req: Re
     }
 
     await SubjectModel.deleteOne({ id: subject.id })
+    await ScheduleSlotModel.updateMany({ subjectId: subject.id }, { subjectId: null })
     // Clear subjectId from any lessons that had this subject
     await LessonModel.updateMany({ subjectId: subject.id }, { subjectId: null, subjectName: '' })
 

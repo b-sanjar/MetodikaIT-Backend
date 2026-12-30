@@ -3,6 +3,7 @@ import { NextFunction, Request, Response, Router } from 'express'
 import { invalidateAuthCache, requireAuth, requireRoles } from '../middleware/auth.js'
 import { ClassGroupModel } from '../models/ClassGroup.js'
 import { SubjectModel } from '../models/Subject.js'
+import { ScheduleSlotModel } from '../models/Schedule.js'
 import { TeacherModel } from '../models/Teacher.js'
 import { UserModel } from '../models/User.js'
 import type { TeacherDTO } from '../types/index.js'
@@ -230,6 +231,7 @@ teachersRouter.delete('/:id', requireAuth, requireRoles('admin'), async (req: Re
     // Set teacherId = null or tutorId = null on classes assigned to this teacher
     await ClassGroupModel.updateMany({ teacherId: teacher.id }, { teacherId: null })
     await ClassGroupModel.updateMany({ tutorId: teacher.id }, { tutorId: null })
+    await ScheduleSlotModel.updateMany({ teacherId: teacher.id }, { teacherId: null })
     await TeacherModel.deleteOne({ id: teacher.id })
 
     res.status(204).send()

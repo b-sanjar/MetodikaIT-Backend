@@ -19,8 +19,8 @@ export interface TestContext {
 }
 
 /** Starts the API on a random port over a fresh in-memory database seeded with dev/fixtures.ts. */
-export async function startTestApp(): Promise<TestContext> {
-  const mongo = await startMemoryMongo()
+export async function startTestApp(options: { replicaSet?: boolean } = {}): Promise<TestContext> {
+  const mongo = await startMemoryMongo(options)
   useTestEnv(mongo.getUri('metodika-test'))
 
   const { connectDB } = await import('../src/config/db.js')

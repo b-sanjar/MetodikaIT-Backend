@@ -6,6 +6,7 @@ import helmet from 'helmet'
 import mongoose from 'mongoose'
 import { errorHandler } from './middleware/error.js'
 import { authRouter, profileRouter } from './routes/auth.js'
+import { backupsRouter } from './routes/backups.js'
 import { badgesRouter } from './routes/badges.js'
 import { classesRouter } from './routes/classes.js'
 import { journalRouter } from './routes/journal.js'
@@ -13,6 +14,7 @@ import { leaderboardRouter } from './routes/leaderboard.js'
 import { lessonsRouter } from './routes/lessons.js'
 import { publicRouter } from './routes/public.js'
 import { quartersRouter } from './routes/quarters.js'
+import { scheduleRouter } from './routes/schedule.js'
 import { studentsRouter } from './routes/students.js'
 import { subjectsRouter } from './routes/subjects.js'
 import { teachersRouter } from './routes/teachers.js'
@@ -135,6 +137,8 @@ app.use('/api/journal', journalRouter)
 app.use('/api/leaderboard', leaderboardRouter)
 app.use('/api/badges', badgesRouter)
 app.use('/api/subjects', subjectsRouter)
+app.use('/api/schedule', scheduleRouter)
+app.use('/api/backups', backupsRouter)
 app.use('/api/public', publicRouter)
 
 // 404 handler

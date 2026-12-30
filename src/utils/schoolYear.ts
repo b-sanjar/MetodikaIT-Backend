@@ -32,3 +32,8 @@ export function parseSchoolYear(value: unknown): number {
   if (!Number.isInteger(year) || year < 2000 || year > 2100) throw new HttpError(400, 'O‘quv yili noto‘g‘ri')
   return year
 }
+
+/** The school's calendar day; the server runs on UTC. */
+export function tashkentDay(now = new Date()): string {
+  return new Date(now.getTime() + 5 * 3600_000).toISOString().slice(0, 10)
+}

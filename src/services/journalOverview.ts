@@ -1,6 +1,6 @@
 import { JournalColumnModel } from '../models/JournalColumn.js'
 import { JournalEntryModel } from '../models/JournalEntry.js'
-import { schoolYearRange } from '../utils/schoolYear.js'
+import { schoolYearRange, tashkentDay } from '../utils/schoolYear.js'
 import { describeColumns } from './journalColumns.js'
 import { CONTROL_WEIGHT } from './quarterGrade.js'
 
@@ -186,5 +186,7 @@ export async function loadJournalOverview(classIds: string[], schoolYear: number
       }
     })
 
-  return { schoolYear, quarter, classes, week, recent, attention, activity: [...days.values()] }
+  const heldToday = await JournalColumnModel.distinct('classId', { classId: { $in: classIds }, date: tashkentDay() })
+
+  return { schoolYear, quarter, classes, week, recent, attention, heldToday, activity: [...days.values()] }
 }

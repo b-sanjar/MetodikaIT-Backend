@@ -3,8 +3,10 @@ import { AuthRequest, requireAuth, requireRoles } from '../middleware/auth.js'
 import { ClassGroupModel } from '../models/ClassGroup.js'
 import { JournalColumnModel } from '../models/JournalColumn.js'
 import { JournalEntryModel } from '../models/JournalEntry.js'
+import { ScheduleSlotModel } from '../models/Schedule.js'
 import { StudentModel } from '../models/Student.js'
 import { TeacherModel } from '../models/Teacher.js'
+import { createBackup } from '../services/backup.js'
 import type { ClassGroupDTO } from '../types/index.js'
 
 export const classesRouter = Router()
@@ -246,12 +248,18 @@ classesRouter.delete('/:id', requireAuth, requireRoles('admin'), async (req: Req
       return
     }
 
+    // A class takes its students and their whole journal with it: keep a copy to come back to.
+    if (await StudentModel.exists({ classId: klass.id })) {
+      await createBackup('safety', `${klass.grade}-«${klass.letter}» sinfi o‘chirilishidan oldin`)
+    }
+
     // Cascade delete: clean up students, journal columns, and journal entries
     await Promise.all([
       StudentModel.deleteMany({ classId: klass.id }),
       JournalColumnModel.deleteMany({ classId: klass.id }),
       JournalEntryModel.deleteMany({ classId: klass.id }),
       TeacherModel.updateMany({ classIds: klass.id }, { $pull: { classIds: klass.id } }),
+      ScheduleSlotModel.deleteMany({ classId: klass.id }),
       ClassGroupModel.deleteOne({ id: klass.id }),
     ])
 

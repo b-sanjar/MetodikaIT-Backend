@@ -2,7 +2,7 @@
 import { existsSync } from 'node:fs'
 import path from 'node:path'
 import bcrypt from 'bcryptjs'
-import { MongoMemoryServer } from 'mongodb-memory-server'
+import { MongoMemoryReplSet, MongoMemoryServer } from 'mongodb-memory-server'
 
 export const TEST_ADMIN = { login: 'admin@test.local', password: 'admin12345', name: 'Test Admin' }
 export const TEST_TEACHER = { id: 't-test', login: 'teacher@test.local', password: 'teacher12345' }
@@ -12,10 +12,11 @@ export const OTHER_TEACHER = { id: 't-other', login: 'other@test.local', passwor
 const MONGO_VERSION = '7.0.14'
 const cachedBinary = path.resolve(import.meta.dirname, '../node_modules/.cache/mongodb-memory-server/mongod-7.0.14.exe')
 
-export function startMemoryMongo(): Promise<MongoMemoryServer> {
-  return MongoMemoryServer.create({
-    binary: existsSync(cachedBinary) ? { systemBinary: cachedBinary, version: MONGO_VERSION } : { version: MONGO_VERSION },
-  })
+const binary = existsSync(cachedBinary) ? { systemBinary: cachedBinary, version: MONGO_VERSION } : { version: MONGO_VERSION }
+
+/** `replicaSet`: like Atlas, with transactions; slower to start. */
+export function startMemoryMongo({ replicaSet = false } = {}): Promise<MongoMemoryServer | MongoMemoryReplSet> {
+  return replicaSet ? MongoMemoryReplSet.create({ binary, replSet: { count: 1 } }) : MongoMemoryServer.create({ binary })
 }
 
 /** Points process.env at the in-memory database. Must run before src/ modules are imported. */

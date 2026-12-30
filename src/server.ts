@@ -1,6 +1,7 @@
 import 'dotenv/config'
 import { app } from './app.js'
 import { connectDB } from './config/db.js'
+import { dailyBackup, startDailyBackups } from './services/backup.js'
 import { seedDatabaseIfNeeded } from './services/seedService.js'
 
 const PORT = Number(process.env.PORT) || 8000
@@ -22,7 +23,10 @@ async function initDB() {
     console.log('[MongoDB] Ma’lumotlar bazasiga ulanish kutilmoqda...')
     await connectDB()
     console.log('[MongoDB] Ma’lumotlar bazasiga muvaffaqiyatli ulandi!')
+    // Before anything is changed; a failed copy must not keep the school offline.
+    await dailyBackup().catch((err) => console.error('[Zaxira] Kunlik nusxa olinmadi:', err?.message || err))
     await seedDatabaseIfNeeded()
+    startDailyBackups()
     console.log('[Database] Tizim boshlang‘ich ma’lumotlari tayyor ✅')
   } catch (error: any) {
     console.error('[MongoDB] Ulanishda uzilish yuz berdi:', error?.message || error)

@@ -1,5 +1,6 @@
 import { NextFunction, Request, Response, Router } from 'express'
 import { AuthRequest, requireAuth, requireRoles } from '../middleware/auth.js'
+import { HttpError } from '../middleware/error.js'
 import { JournalColumnModel } from '../models/JournalColumn.js'
 import { LessonModel } from '../models/Lesson.js'
 import { SubjectModel } from '../models/Subject.js'
@@ -11,7 +12,7 @@ import {
   practiceFor,
   theoryFor,
 } from '../services/lessonTemplate.js'
-import { closeLessonGaps } from '../services/lessonOrder.js'
+import { closeLessonGaps, orderLessons } from '../services/lessonOrder.js'
 import type { GradeSummaryDTO } from '../types/index.js'
 
 export const lessonsRouter = Router()
@@ -163,6 +164,36 @@ lessonsRouter.post('/', requireAuth, requireRoles('admin', 'teacher'), async (re
     })
 
     res.status(201).json(newLesson)
+  } catch (err) {
+    next(err)
+  }
+})
+
+// PUT /api/lessons/order { quarter, ids } — the topics of one grade and subject in their new order
+lessonsRouter.put('/order', requireAuth, requireRoles('admin', 'teacher'), async (req: AuthRequest, res: Response, next: NextFunction) => {
+  try {
+    const quarter = Number(req.body?.quarter)
+    if (![1, 2, 3, 4].includes(quarter)) throw new HttpError(400, 'Chorak 1 dan 4 gacha bo‘lishi kerak')
+    const ids: string[] = Array.isArray(req.body?.ids) ? [...new Set<string>(req.body.ids.map(String))] : []
+    const lessons = await LessonModel.find({ id: { $in: ids } }).select('id title grade quarter subjectId').lean()
+    if (!lessons.length || lessons.length !== ids.length) {
+      throw new HttpError(409, 'Mavzular ro‘yxati o‘zgargan. Sahifani yangilab, qaytadan suring')
+    }
+    const { grade, subjectId } = lessons[0]
+    if (lessons.some((l) => l.grade !== grade || (l.subjectId ?? null) !== (subjectId ?? null))) {
+      throw new HttpError(400, 'Faqat bitta sinf va fan mavzularini tartiblash mumkin')
+    }
+    if (req.user!.role !== 'admin' && !(subjectId && (req.user!.subjectIds ?? []).includes(subjectId))) {
+      throw new HttpError(403, 'Mavzularni faqat admin yoki shu fan o‘qituvchisi tartiblay oladi')
+    }
+    const arriving = lessons.filter((l) => l.quarter !== quarter)
+    const held = await JournalColumnModel.findOne({ lessonId: { $in: arriving.map((l) => l.id) } }).lean()
+    if (held) {
+      const title = arriving.find((l) => l.id === held.lessonId)?.title
+      throw new HttpError(400, `«${title}» jurnalda o‘tilgan, uni boshqa chorakka ko‘chirib bo‘lmaydi`)
+    }
+    await orderLessons({ grade, quarter, subjectId: subjectId ?? null }, ids)
+    res.status(204).send()
   } catch (err) {
     next(err)
   }
