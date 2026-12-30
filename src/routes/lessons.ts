@@ -11,6 +11,7 @@ import {
   practiceFor,
   theoryFor,
 } from '../services/lessonTemplate.js'
+import { closeLessonGaps } from '../services/lessonOrder.js'
 import type { GradeSummaryDTO } from '../types/index.js'
 
 export const lessonsRouter = Router()
@@ -215,6 +216,7 @@ lessonsRouter.patch('/:id', requireAuth, requireRoles('admin', 'teacher'), async
     }
     if (videoUrl !== undefined) lesson.videoUrl = String(videoUrl)
 
+    const previousSubjectId = lesson.subjectId ?? null
     if (subjectId !== undefined) {
       if (!subjectId) {
         lesson.subjectId = null
@@ -225,8 +227,16 @@ lessonsRouter.patch('/:id', requireAuth, requireRoles('admin', 'teacher'), async
         lesson.subjectName = subject ? subject.name : ''
       }
     }
+    // Moved to another subject: the last topic there, and the numbers close up behind it.
+    const moved = (lesson.subjectId ?? null) !== previousSubjectId
+    if (moved) {
+      const { grade, quarter } = lesson
+      const last = await LessonModel.findOne({ grade, quarter, subjectId: lesson.subjectId ?? null }).sort({ order: -1 }).lean()
+      lesson.order = (last?.order ?? 0) + 1
+    }
 
     await lesson.save()
+    if (moved) await closeLessonGaps({ grade: lesson.grade, quarter: lesson.quarter, subjectId: previousSubjectId })
     res.json(lesson)
   } catch (err) {
     next(err)
@@ -259,6 +269,7 @@ lessonsRouter.delete('/:id', requireAuth, async (req: AuthRequest, res: Response
     }
 
     await LessonModel.deleteOne({ id: lesson.id })
+    await closeLessonGaps({ grade: lesson.grade, quarter: lesson.quarter, subjectId: lesson.subjectId ?? null })
     res.status(204).send()
   } catch (err) {
     next(err)

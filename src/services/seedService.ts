@@ -10,6 +10,7 @@ import { SubjectModel } from '../models/Subject.js'
 import { TeacherModel } from '../models/Teacher.js'
 import { UserModel } from '../models/User.js'
 import { attachLegacyJournal } from './legacyJournal.js'
+import { closeAllLessonGaps } from './lessonOrder.js'
 
 export const DEFAULT_SUBJECTS = [
   {
@@ -157,6 +158,8 @@ export async function seedDatabaseIfNeeded(): Promise<void> {
   await ensureAdminUser()
   await ensureDefaultSubjects()
   await ensureStudentCodes()
+  const renumbered = await closeAllLessonGaps()
+  if (renumbered) console.log(`[Darslar] ${renumbered} ta mavzu raqami tartibga keltirildi`)
   const legacy = await attachLegacyJournal()
   if (legacy.entries) {
     console.log(`[Jurnal] 23-noyabrgacha qo‘yilgan ${legacy.entries} ta baho/davomat va ${legacy.events} ta ball o‘z darsiga bog‘landi`)

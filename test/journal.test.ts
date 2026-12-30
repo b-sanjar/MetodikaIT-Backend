@@ -306,6 +306,20 @@ describe('home page overview', () => {
     assert.equal(body.recent[0].absent, 1)
   })
 
+  test('lists teaching days and the students who need attention', async () => {
+    const [, , , , , weak, fine] = await studentsOf('c-5b')
+    for (const [i, [low, high]] of [[4, 4], [4, 5], [3, 4], [2, 4], [2, 5]].entries()) {
+      const { body: column } = await openLesson({ classId: 'c-5b', lessonId: 'l-5-3-1', date: `2027-02-0${i + 1}`, quarter: 3 })
+      await setCell(column.id, weak.id, { grade: low })
+      await setCell(column.id, fine.id, { grade: high })
+    }
+    const { body } = await overview('quarter=3&year=2026')
+    const listed = body.attention.find((a: any) => a.studentId === weak.id)
+    assert.deepEqual(listed, { studentId: weak.id, classId: 'c-5b', average: 3, absences: 0, reasons: ['low', 'falling'] })
+    assert.ok(!body.attention.some((a: any) => a.studentId === fine.id))
+    assert.deepEqual(body.activity.find((d: any) => d.date === '2027-02-03'), { date: '2027-02-03', lessons: 1, grades: 2, absences: 0 })
+  })
+
   test('shows a teacher only their own classes and an admin all of them', async () => {
     const ids = async (token: string) => (await overview('quarter=4&year=2026', token)).body.classes.map((c: any) => c.classId).sort()
     assert.deepEqual(await ids(ctx.tokens.other), ['c-7a'])
