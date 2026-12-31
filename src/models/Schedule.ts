@@ -17,7 +17,7 @@ const ScheduleSlotSchema = new Schema<IScheduleSlot>(
   {
     id: { type: String, required: true, unique: true },
     classId: { type: String, required: true },
-    weekday: { type: Number, required: true, min: 1, max: 6 },
+    weekday: { type: Number, required: true, min: 1, max: 5 },
     lesson: { type: Number, required: true, min: 1, max: 12 },
     subjectId: { type: String, default: null },
     teacherId: { type: String, default: null },

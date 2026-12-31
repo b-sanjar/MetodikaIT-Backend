@@ -9,8 +9,8 @@ import { canTeachClass } from './journal.js'
 
 export const scheduleRouter = Router()
 
-const WEEKDAYS = ['', 'dushanba', 'seshanba', 'chorshanba', 'payshanba', 'juma', 'shanba']
-const MAX_LESSONS = 12
+const WEEKDAYS = ['', 'dushanba', 'seshanba', 'chorshanba', 'payshanba', 'juma']
+const MAX_LESSONS = 8
 const FIELDS = '-_id id classId weekday lesson subjectId teacherId room'
 
 /** Until the administrator sets the bells: 45-minute lessons from 8:30 with 5-minute breaks. */
@@ -61,7 +61,7 @@ function readSlot(user: AuthUser, body: any, current?: IScheduleSlot): Omit<ISch
   const value = { ...current, ...body }
   return {
     classId: String(value.classId || ''),
-    weekday: whole(value.weekday, 1, 6, 'Hafta kuni noto‘g‘ri'),
+    weekday: whole(value.weekday, 1, 5, 'Hafta kuni noto‘g‘ri'),
     lesson: whole(value.lesson, 1, MAX_LESSONS, 'Dars soati noto‘g‘ri'),
     subjectId: value.subjectId ? String(value.subjectId) : null,
     teacherId: user.role === 'admin' ? (value.teacherId ? String(value.teacherId) : null) : user.id,
